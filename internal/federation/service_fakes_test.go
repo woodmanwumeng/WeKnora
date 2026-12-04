@@ -134,17 +134,22 @@ func (s *repoBackedUserService) ValidateToken(ctx context.Context, token string)
 }
 
 func (s *repoBackedUserService) BuildLoginMemberships(
-	ctx context.Context, user *types.User, _ *types.Tenant,
+	ctx context.Context, user *types.User, activeTenant *types.Tenant,
 ) []types.Membership {
+	memberships := []types.Membership{}
 	rows, err := s.members.ListByUser(ctx, user.ID)
 	if err != nil {
-		return nil
+		return memberships
 	}
-	var memberships []types.Membership
 	for _, row := range rows {
-		tenant, err := s.tenants.GetTenantByID(ctx, row.TenantID)
-		if err != nil {
+		if row.Status != types.TenantMemberStatusActive {
 			continue
+		}
+		tenant := activeTenant
+		if tenant == nil || tenant.ID != row.TenantID {
+			if tenant, err = s.tenants.GetTenantByID(ctx, row.TenantID); err != nil {
+				continue
+			}
 		}
 		memberships = append(memberships, types.Membership{TenantID: row.TenantID, TenantName: tenant.Name, Role: row.Role})
 	}

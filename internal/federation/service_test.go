@@ -290,14 +290,38 @@ func TestExchangeAdoptsOrphanPlaceholderUser(t *testing.T) {
 		TenantProvisioning: types.TenantProvisioningTenantless,
 	})
 	require.NoError(t, err)
+	enabled := true
+	orphan.Preferences.OidcOnlyLogin = &enabled
+	require.NoError(t, f.users.UpdateUser(ctx, orphan))
 
 	resp, err := f.svc.Exchange(ctx, f.assertion(nil))
 	require.NoError(t, err)
 	require.Equal(t, orphan.ID, resp.User.ID)
 	require.EqualValues(t, 1, f.count(&types.User{}))
 	require.EqualValues(t, 1, f.count(&federation.ExternalIdentity{}))
-	require.NotNil(t, resp.User.Preferences.OidcOnlyLogin)
-	require.True(t, *resp.User.Preferences.OidcOnlyLogin)
+}
+
+func TestExchangeRejectsPlaceholderEmailRegisteredLocally(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := context.Background()
+	squatter, err := f.users.Register(ctx, &types.RegisterRequest{
+		Username: "squatter", Email: "boxim-42@boxim.local", Password: "password123",
+		TenantProvisioning: types.TenantProvisioningTenantless,
+	})
+	require.NoError(t, err)
+
+	resp, err := f.svc.Exchange(ctx, f.assertion(func(claims jwt.MapClaims) {
+		claims["roles"] = []string{"platform_admin"}
+	}))
+	require.ErrorIs(t, err, federation.ErrPlaceholderConflict)
+	require.Nil(t, resp)
+	require.Zero(t, f.count(&federation.ExternalIdentity{}))
+	require.Zero(t, f.count(&types.AuthToken{}))
+	stored := f.userByID(squatter.ID)
+	require.Nil(t, stored.Preferences.OidcOnlyLogin)
+	require.False(t, stored.IsSystemAdmin)
+	require.False(t, stored.CanAccessAllTenants)
+	require.Equal(t, squatter.PasswordHash, stored.PasswordHash)
 }
 
 func TestExchangeTokenScopedToMembership(t *testing.T) {

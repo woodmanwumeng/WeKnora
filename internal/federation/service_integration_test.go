@@ -218,6 +218,48 @@ func TestExchangeRejectsDisabledUserIntegration(t *testing.T) {
 	require.Equal(t, tokensBefore, f.count(&types.AuthToken{}))
 }
 
+func TestExchangeRejectsPlaceholderEmailRegisteredLocallyIntegration(t *testing.T) {
+	f := newRealFixture(t)
+	ctx := context.Background()
+	squatter, err := f.users.Register(ctx, &types.RegisterRequest{
+		Username: "squatter", Email: "boxim-42@boxim.local", Password: "password123",
+		TenantProvisioning: types.TenantProvisioningTenantless,
+	})
+	require.NoError(t, err)
+
+	resp, err := f.svc.Exchange(ctx, f.assertion("42", "exchange", "alice", "platform_admin"))
+	require.ErrorIs(t, err, federation.ErrPlaceholderConflict)
+	require.Nil(t, resp)
+	require.Zero(t, f.count(&federation.ExternalIdentity{}))
+	require.Zero(t, f.count(&types.AuthToken{}))
+	stored := f.userByID(squatter.ID)
+	require.Nil(t, stored.Preferences.OidcOnlyLogin)
+	require.False(t, stored.IsSystemAdmin)
+	require.False(t, stored.CanAccessAllTenants)
+	require.Equal(t, squatter.PasswordHash, stored.PasswordHash)
+}
+
+func TestExchangeExcludesSuspendedMembershipIntegration(t *testing.T) {
+	f := newRealFixture(t)
+	ctx := context.Background()
+	first, err := f.svc.Exchange(ctx, f.assertion("42", "exchange", "alice"))
+	require.NoError(t, err)
+	require.NoError(t, f.db.Create(&types.Tenant{ID: 7, Name: "Team Seven", Status: "active"}).Error)
+	require.NoError(t, f.db.Create(&types.Tenant{ID: 8, Name: "Team Eight", Status: "active"}).Error)
+	_, err = f.members.AddMember(ctx, first.User.ID, 7, types.TenantRoleContributor, nil)
+	require.NoError(t, err)
+	_, err = f.members.AddMember(ctx, first.User.ID, 8, types.TenantRoleViewer, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.db.Model(&types.TenantMember{}).
+		Where("user_id = ? AND tenant_id = ?", first.User.ID, 8).
+		UpdateColumn("status", types.TenantMemberStatusSuspended).Error)
+
+	resp, err := f.svc.Exchange(ctx, f.assertion("42", "exchange", "alice"))
+	require.NoError(t, err)
+	require.Len(t, resp.Memberships, 1)
+	require.EqualValues(t, 7, resp.Memberships[0].TenantID)
+}
+
 func TestExchangeAdoptsOrphanPlaceholderUserIntegration(t *testing.T) {
 	f := newRealFixture(t)
 	ctx := context.Background()
@@ -226,6 +268,9 @@ func TestExchangeAdoptsOrphanPlaceholderUserIntegration(t *testing.T) {
 		TenantProvisioning: types.TenantProvisioningTenantless,
 	})
 	require.NoError(t, err)
+	enabled := true
+	orphan.Preferences.OidcOnlyLogin = &enabled
+	require.NoError(t, f.users.UpdateUser(ctx, orphan))
 
 	resp, err := f.svc.Exchange(ctx, f.assertion("42", "exchange", "alice"))
 	require.NoError(t, err)

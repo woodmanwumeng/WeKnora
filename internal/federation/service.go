@@ -15,6 +15,7 @@ import (
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -203,8 +204,9 @@ func (s *Service) ensureUserOnce(ctx context.Context, claims *Claims) (user *typ
 		return nil, false, false, err
 	}
 	if user != nil {
-		if err := s.markOIDCOnly(ctx, user); err != nil {
-			return nil, false, false, err
+		if !isOIDCOnly(user) {
+			logger.Warnf(ctx, "federation: placeholder email is held by non-federated user %s", user.ID)
+			return nil, false, true, fmt.Errorf("%w: user %s", ErrPlaceholderConflict, user.ID)
 		}
 	} else {
 		user, err = s.register(ctx, claims, email)
@@ -245,13 +247,20 @@ func (s *Service) register(ctx context.Context, claims *Claims, email string) (*
 		user.Avatar = claims.Avatar
 	}
 	if err := s.markOIDCOnly(ctx, user); err != nil {
+		if deleteErr := s.users.DeleteUser(ctx, user.ID); deleteErr != nil {
+			logger.Warnf(ctx, "federation: cannot roll back half-provisioned user %s: %v", user.ID, deleteErr)
+		}
 		return nil, err
 	}
 	return user, nil
 }
 
+func isOIDCOnly(user *types.User) bool {
+	return user.Preferences.OidcOnlyLogin != nil && *user.Preferences.OidcOnlyLogin
+}
+
 func (s *Service) markOIDCOnly(ctx context.Context, user *types.User) error {
-	if user.Preferences.OidcOnlyLogin != nil && *user.Preferences.OidcOnlyLogin {
+	if isOIDCOnly(user) {
 		return nil
 	}
 	enabled := true
