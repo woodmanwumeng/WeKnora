@@ -8,4 +8,6 @@ var (
 	ErrInvalidAssertion = errors.New("federation: invalid assertion")
 	ErrUserDisabled     = errors.New("federation: user disabled")
 	ErrRedisRequired    = errors.New("federation: redis is required")
+	ErrIdentityExists   = errors.New("federation: external identity already exists")
+	ErrNotFederatedUser = errors.New("federation: user is not a federated user")
 )
