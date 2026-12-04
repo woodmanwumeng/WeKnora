@@ -56,6 +56,11 @@ var noAuthAPI = map[string][]string{
 	// is authenticated by the opaque, single-use `state` parameter instead.
 	"/api/v1/mcp-oauth/callback": {"GET"},
 	"/api/v1/auth/refresh":       {"POST"},
+	// Federation surfaces authenticate with a signed one-time assertion
+	// from bot-platform instead of a bearer token; exact paths only.
+	"/api/v1/auth/federation/token": {"POST"},
+	"/api/v1/auth/federation/users": {"POST"},
+	"/api/v1/auth/federation/sso":   {"GET"},
 	// IM platforms (Feishu, Slack, etc.) commonly issue a HEAD request
 	// before GET to validate Content-Type / Content-Length when rendering
 	// image previews — both verbs must be allowed for image links to work.
