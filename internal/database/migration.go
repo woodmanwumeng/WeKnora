@@ -84,6 +84,91 @@ func RunMigrations(dsn string) error {
 	return RunMigrationsWithOptions(dsn, MigrationOptions{AutoRecoverDirty: false})
 }
 
+// synlinkMigrationsTable is the dedicated version table for the SynLink fork's
+// own migrations. Keeping SynLink migrations out of upstream WeKnora's
+// versioned sequence (and out of the default "schema_migrations" table) means
+// a future upstream migration can reuse the next version number without
+// colliding with ours.
+const synlinkMigrationsTable = "synlink_schema_migrations"
+
+// RunSynlinkMigrations applies the SynLink fork migrations
+// (migrations/synlink/{postgres,sqlite}) tracked in synlinkMigrationsTable.
+// Call it only when federation is enabled. The SQL is idempotent
+// (IF NOT EXISTS), so a dev database that already created the table out of band
+// adopts it cleanly. This never touches the cached upstream migration state.
+func RunSynlinkMigrations(dsn string, opts MigrationOptions) error {
+	ctx := context.Background()
+	logger.Infof(ctx, "Starting SynLink federation migrations...")
+
+	m, closer, err := newSynlinkMigrate(dsn, opts)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to create synlink migrate instance: %v", err)
+		return err
+	}
+	defer closer()
+
+	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+		logger.Errorf(ctx, "SynLink migration failed: %v", err)
+		return fmt.Errorf("failed to run synlink migrations: %w", err)
+	}
+
+	version, dirty, verErr := m.Version()
+	if verErr != nil && verErr != migrate.ErrNilVersion {
+		return fmt.Errorf("failed to get synlink migration version: %w", verErr)
+	}
+	if verErr == migrate.ErrNilVersion {
+		logger.Infof(ctx, "SynLink migrations: no versions applied")
+	} else {
+		logger.Infof(ctx, "SynLink migrations up to date (version: %d, dirty: %v)", version, dirty)
+	}
+	return nil
+}
+
+// newSynlinkMigrate builds a migrate.Migrate bound to the SynLink migrations
+// directory and the dedicated version table. The returned closer releases the
+// instance (and its sql.DB for the SQLite instance path).
+func newSynlinkMigrate(dsn string, opts MigrationOptions) (*migrate.Migrate, func(), error) {
+	if opts.SQLiteDBPath != "" {
+		sqlDB, err := sql.Open("sqlite3", opts.SQLiteDBPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to open sqlite db for synlink migration: %w", err)
+		}
+		driver, err := sqlite3migrate.WithInstance(sqlDB, &sqlite3migrate.Config{
+			MigrationsTable: synlinkMigrationsTable,
+		})
+		if err != nil {
+			sqlDB.Close()
+			return nil, nil, fmt.Errorf("failed to create sqlite3 synlink migrate driver: %w", err)
+		}
+		m, err := migrate.NewWithDatabaseInstance("file://migrations/synlink/sqlite", "sqlite3", driver)
+		if err != nil {
+			sqlDB.Close()
+			return nil, nil, fmt.Errorf("failed to create synlink migrate instance: %w", err)
+		}
+		return m, func() { m.Close() }, nil
+	}
+
+	path := "file://migrations/synlink/postgres"
+	if strings.HasPrefix(dsn, "sqlite3://") {
+		path = "file://migrations/synlink/sqlite"
+	}
+	m, err := migrate.New(path, appendMigrationsTable(dsn, synlinkMigrationsTable))
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create synlink migrate instance: %w", err)
+	}
+	return m, func() { m.Close() }, nil
+}
+
+// appendMigrationsTable adds golang-migrate's x-migrations-table query option
+// so the driver tracks applied versions in a non-default table.
+func appendMigrationsTable(dsn, table string) string {
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	return dsn + sep + "x-migrations-table=" + table
+}
+
 // MigrationOptions configures migration behavior
 type MigrationOptions struct {
 	// AutoRecoverDirty when true, automatically attempts to recover from dirty state

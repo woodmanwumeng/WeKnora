@@ -1140,6 +1140,19 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 			)
 		}
 
+		// SynLink fork migrations (user_external_identities) live outside
+		// upstream's versioned sequence and are tracked in their own version
+		// table. Only run them when federation is enabled.
+		if cfg.Federation != nil && cfg.Federation.Enable {
+			if err := database.RunSynlinkMigrations(migrateDSN, migrationOpts); err != nil {
+				logger.Warnf(context.Background(), "SynLink federation migration failed: %v", err)
+				logger.Warnf(
+					context.Background(),
+					"Continuing with application startup. Please run SynLink migrations manually if needed.",
+				)
+			}
+		}
+
 		// Post-migration: resolve __pending_env__ storage provider markers for historical KBs.
 		// The SQL migration marks KBs that have documents but no provider with "__pending_env__";
 		// we replace that with the actual STORAGE_TYPE from the environment.
