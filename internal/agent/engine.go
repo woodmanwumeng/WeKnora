@@ -54,6 +54,7 @@ type AgentEngine struct {
 	systemPromptTemplate string                  // System prompt template (optional, uses default if empty)
 	memoryPrompt         string                  // Long-term memory envelope appended to the system prompt
 	runNote              string                  // How this run was started; see SetRunNote
+	delegateAgents       string                  // Coordinator <delegate_agents> block; see SetDelegateAgents
 	skillsManager        *skills.Manager         // Skills manager for Progressive Disclosure (optional)
 	appConfig            *appconfig.Config       // Application config for prompt template resolution (optional)
 	imageDescriber       ImageDescriberFunc      // VLM function for describing images in tool results (optional)
@@ -247,6 +248,9 @@ func (e *AgentEngine) buildSystemPrompt(ctx context.Context) string {
 		logger.Debugf(ctx, "[Agent][Prompt] section=%s bytes=%d", section.Name, len(section.Content))
 	}
 	prompt := renderSystemPromptSections(sections) + e.collaborationGuidance()
+	if e.delegateAgents != "" {
+		prompt += "\n" + e.delegateAgents
+	}
 	if e.runNote != "" {
 		prompt += "\n\n" + e.runNote
 	}

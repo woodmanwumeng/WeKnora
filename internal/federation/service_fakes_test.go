@@ -70,6 +70,12 @@ func (s *repoBackedUserService) GetUserByUsername(ctx context.Context, username 
 	return s.users.GetUserByUsername(ctx, username)
 }
 
+func (s *repoBackedUserService) SetUserActive(
+	ctx context.Context, userID, actorID string, active bool,
+) (*types.User, error) {
+	return s.users.SetUserActive(ctx, userID, actorID, active)
+}
+
 func (s *repoBackedUserService) UpdateUser(ctx context.Context, user *types.User) error {
 	user.UpdatedAt = time.Now()
 	return s.users.UpdateUser(ctx, user)

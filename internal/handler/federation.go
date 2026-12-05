@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/config"
@@ -18,6 +19,24 @@ type federationService interface {
 	Exchange(ctx context.Context, assertion string) (*types.LoginResponse, error)
 	Provision(ctx context.Context, assertion string) (*federation.ProvisionResult, error)
 	SSO(ctx context.Context, ticket string) (*types.OIDCCallbackResponse, error)
+}
+
+// embeddedRedirect limits where an SSO login may land: the box-im management
+// page embeds WeKnora under /embedded/{tenantId}/{page}. Anything else falls
+// back to the frontend root so the ticket cannot be used as an open redirect.
+var embeddedRedirect = regexp.MustCompile(`^/embedded/[0-9]{1,19}(/[A-Za-z0-9_-]+)*$`)
+
+// ssoLanding returns the frontend path an SSO login lands on.
+func ssoLanding(c *gin.Context) string {
+	redirect := strings.TrimSpace(c.Query("redirect"))
+	if redirect == "" {
+		return "/"
+	}
+	if !embeddedRedirect.MatchString(redirect) {
+		logger.Warnf(c.Request.Context(), "Federation SSO ignored redirect outside /embedded/")
+		return "/"
+	}
+	return redirect
 }
 
 type FederationHandler struct {
@@ -109,8 +128,8 @@ func (h *FederationHandler) SSO(c *gin.Context) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
-	frontend := frontendBaseURLFor(h.cfg)
-	failure := frontend + "/#oidc_error=federation_failed"
+	frontend := frontendBaseURLFor(h.cfg) + ssoLanding(c)
+	failure := frontend + "#oidc_error=federation_failed"
 
 	ticket := strings.TrimSpace(c.Query("ticket"))
 	if ticket == "" {
@@ -133,5 +152,5 @@ func (h *FederationHandler) SSO(c *gin.Context) {
 		c.Redirect(http.StatusFound, failure)
 		return
 	}
-	c.Redirect(http.StatusFound, frontend+"/#oidc_result="+urlQueryEscape(payload))
+	c.Redirect(http.StatusFound, frontend+"#oidc_result="+urlQueryEscape(payload))
 }

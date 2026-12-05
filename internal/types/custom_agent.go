@@ -365,6 +365,15 @@ type CustomAgentConfig struct {
 	// before the first user turn and the contextual follow-up questions shown
 	// after a completed assistant answer.
 	QuestionSuggestions *QuestionSuggestionConfig `yaml:"question_suggestions,omitempty" json:"question_suggestions,omitempty"`
+
+	// ===== SynLink Coordinator Settings =====
+	// Delegation marks a space coordinator and bounds its delegation targets.
+	// Only the federation space service writes it; the generic agent API
+	// preserves the stored value.
+	Delegation *AgentDelegationConfig `yaml:"delegation,omitempty" json:"delegation,omitempty"`
+	// Protected forbids deleting the agent or leaving smart-reasoning mode
+	// through the generic agent API.
+	Protected bool `yaml:"protected,omitempty" json:"protected,omitempty"`
 }
 
 const (

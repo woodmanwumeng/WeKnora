@@ -294,17 +294,31 @@ func (s *AgentCollaboration) attach(
 		}
 	}
 	s.replayStatus(ctx, b)
+	policy := cfg.Delegation
 	for _, tool := range tools.NewCollaborationTools(b,
 		func(ctx context.Context,
 			id string) (string,
 			error,
 		) {
 			if strings.TrimSpace(id) == "" {
+				if policy != nil && !policy.AllowTemporaryWorkers {
+					return "", errTemporaryWorkersDisabled
+				}
 				return inheritedChildSnapshot(ctx, cfg, registry.ListTools())
+			}
+			if err := s.checkDelegationTarget(ctx, policy, cfg.DelegatorAgentID, id); err != nil {
+				return "", err
 			}
 			return s.resolveDelegated(ctx, id, cfg.AssistantAccess, cfg.OperationsAgentID != "")
 		}) {
 		registry.RegisterTool(tool)
+	}
+	if b.Child == nil && policy != nil {
+		entries, err := s.delegateAgents(ctx, policy, cfg.DelegatorAgentID)
+		if err != nil {
+			return err
+		}
+		engine.SetDelegateAgents(renderDelegateAgents(entries, policy.AllowTemporaryWorkers))
 	}
 	if b.Child == nil {
 		registry.SetMCPCallGuard(

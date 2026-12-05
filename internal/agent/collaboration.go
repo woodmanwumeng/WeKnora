@@ -14,6 +14,15 @@ import (
 // SetCollaboration attaches runtime-owned collaboration state to the engine.
 func (e *AgentEngine) SetCollaboration(b *collaboration.Binding) { e.collaboration = b }
 
+// SetDelegateAgents appends a coordinator's delegation catalog to this run's
+// system prompt. The block is rebuilt from the current policy for every run.
+func (e *AgentEngine) SetDelegateAgents(block string) {
+	if e == nil {
+		return
+	}
+	e.delegateAgents = strings.TrimSpace(block)
+}
+
 // HasCollaboration reports whether this execution belongs to a collaboration.
 func (e *AgentEngine) HasCollaboration() bool { return e.collaboration != nil }
 

@@ -416,3 +416,39 @@ func TestNewServiceDisabledReturnsNil(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, svc)
 }
+
+func TestProvisionInactiveDisablesUserAndRevokesSessions(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := context.Background()
+	resp, err := f.svc.Exchange(ctx, f.assertionFor("42", "exchange", "alice"))
+	require.NoError(t, err)
+
+	result, err := f.svc.Provision(ctx, f.assertion(func(claims jwt.MapClaims) {
+		claims["sub"] = "boxim:42"
+		claims["purpose"] = "provision"
+		claims["active"] = false
+	}))
+	require.NoError(t, err)
+	require.False(t, result.Active)
+	require.False(t, f.userByID(resp.User.ID).IsActive)
+	var live int64
+	require.NoError(t, f.db.Model(&types.AuthToken{}).Where("user_id = ? AND is_revoked = ?", resp.User.ID, false).
+		Count(&live).Error)
+	require.Zero(t, live)
+
+	_, err = f.svc.Exchange(ctx, f.assertionFor("42", "exchange", "alice"))
+	require.ErrorIs(t, err, federation.ErrUserDisabled)
+}
+
+func TestExchangeWithActiveClaimRestoresDisabledUser(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := context.Background()
+	resp, err := f.svc.Exchange(ctx, f.assertion(nil))
+	require.NoError(t, err)
+	require.NoError(t, f.db.Model(&types.User{}).Where("id = ?", resp.User.ID).UpdateColumn("is_active", false).Error)
+
+	again, err := f.svc.Exchange(ctx, f.assertion(func(claims jwt.MapClaims) { claims["active"] = true }))
+	require.NoError(t, err)
+	require.Equal(t, resp.User.ID, again.User.ID)
+	require.True(t, f.userByID(resp.User.ID).IsActive)
+}

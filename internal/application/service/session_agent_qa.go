@@ -183,7 +183,7 @@ func (s *sessionService) AgentQA(
 		// the agent. If a Wiki-only agent doesn't need reranking,
 		// agentRequiresRerankModel() below already lets it pass.
 		rerankModelID := req.CustomAgent.Config.RerankModelID
-		if rerankModelID == "" && types.UsesWorkspaceModelFallback(req.CustomAgent) {
+		if rerankModelID == "" && usesWorkspaceRerankFallback(req.CustomAgent) {
 			// Nobody can set a rerank model on an internal agent, so it takes
 			// the workspace's; search_knowledge keeps retrieval order without one.
 			models, listErr := s.modelService.ListModels(ctx)
@@ -553,6 +553,8 @@ func (s *sessionService) buildAgentConfig(
 		// anything else is a barrier that runs alone, in model order.
 		ParallelToolCalls: true,
 	}
+	agentConfig.Delegation = customAgent.Config.Delegation
+	agentConfig.DelegatorAgentID = customAgent.ID
 	applyRequestReasoningEffort(req.ReasoningEffort, &agentConfig.Thinking, &agentConfig.ReasoningEffort)
 	// An unset MCP mode means "all" at runtime, but the share scope and the
 	// agent UI both present it as none. A shared run must not hand receivers

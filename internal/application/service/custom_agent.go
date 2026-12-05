@@ -22,6 +22,9 @@ var (
 	ErrCannotModifyBuiltin = errors.New("cannot modify built-in agent basic info")
 	ErrCannotDeleteBuiltin = errors.New("cannot delete built-in agent")
 	ErrAgentNameRequired   = errors.New("agent name is required")
+	// ErrAgentProtected is returned when the generic agent API would delete a
+	// protected space coordinator or switch it out of smart-reasoning mode.
+	ErrAgentProtected = errors.New("agent is a protected space coordinator")
 )
 
 const (
@@ -103,6 +106,9 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 
 	// Cannot create built-in agents
 	agent.IsBuiltin = false
+	// Coordinator settings are written only by the federation space service.
+	agent.Config.Delegation = nil
+	agent.Config.Protected = false
 
 	// Set defaults
 	agent.EnsureCreationDefaults()
@@ -305,6 +311,13 @@ func (s *customAgentService) UpdateAgent(
 	if err := s.checkSharedAgentKBScope(ctx, existingAgent, agent.Config); err != nil {
 		return nil, err
 	}
+	if existingAgent.Config.Protected && agent.Config.AgentMode != types.AgentModeSmartReasoning {
+		return nil, ErrAgentProtected
+	}
+	// The generic agent API never changes coordinator settings; clients that
+	// do not know these fields would otherwise erase them on save.
+	agent.Config.Delegation = existingAgent.Config.Delegation
+	agent.Config.Protected = existingAgent.Config.Protected
 	existingAgent.Config = agent.Config
 	existingAgent.UpdatedAt = time.Now()
 
@@ -457,6 +470,9 @@ func (s *customAgentService) DeleteAgent(ctx context.Context, id string) error {
 	if existingAgent.IsBuiltin {
 		return ErrCannotDeleteBuiltin
 	}
+	if existingAgent.Config.Protected {
+		return ErrAgentProtected
+	}
 
 	logger.Infof(ctx, "Deleting custom agent, ID: %s", id)
 
@@ -502,6 +518,8 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 	}
+	newAgent.Config.Delegation = nil
+	newAgent.Config.Protected = false
 	// The clone is owned by whoever ran the copy, not the original
 	// creator — same reasoning as CopyKnowledgeBase. Skip synthetic
 	// API-key users.

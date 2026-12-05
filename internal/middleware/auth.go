@@ -104,6 +104,12 @@ func isTenantOptionalAPI(path, method string) bool {
 		return true
 	case strings.HasPrefix(path, "/api/v1/me/invitations"):
 		return true
+	// SynLink: a platform administrator may belong to no space, and a user
+	// lists the bots of every space they belong to.
+	case path == "/api/v1/auth/me/bots" && method == http.MethodGet:
+		return true
+	case strings.HasPrefix(path, "/api/v1/federation/admin/"):
+		return true
 	default:
 		return false
 	}

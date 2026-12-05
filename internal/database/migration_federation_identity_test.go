@@ -50,3 +50,22 @@ func TestSQLiteMigrationsCreateUserExternalIdentities(t *testing.T) {
 	require.NoError(t, driver.Run(bytes.NewReader(down)))
 	require.Equal(t, 0, tableCount())
 }
+
+func TestSQLiteSynlinkMigrationsCreateTenantBotProfiles(t *testing.T) {
+	root := sqliteRepoRoot(t)
+	chdirAndRestore(t, root)
+	path := filepath.Join(t.TempDir(), "bot-profiles.db")
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: path}))
+	require.NoError(t, RunSynlinkMigrations("sqlite3://unused", MigrationOptions{SQLiteDBPath: path}))
+	db := openSQLiteDB(t, path)
+
+	insert := `INSERT INTO tenant_bot_profiles (tenant_id, handle, display_name, coordinator_agent_id) VALUES (?, ?, ?, ?)`
+	_, err := db.Exec(insert, 1, "bot.weather", "天气助手", "agent-1")
+	require.NoError(t, err)
+	_, err = db.Exec(insert, 2, "bot.weather", "另一个", "agent-2")
+	require.ErrorContains(t, err, "UNIQUE constraint failed")
+
+	var enabled bool
+	require.NoError(t, db.QueryRow(`SELECT enabled FROM tenant_bot_profiles WHERE tenant_id = 1`).Scan(&enabled))
+	require.True(t, enabled)
+}

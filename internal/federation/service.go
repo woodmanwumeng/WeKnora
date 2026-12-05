@@ -35,6 +35,7 @@ type ProvisionResult struct {
 	UserID  string `json:"user_id"`
 	Email   string `json:"email"`
 	Created bool   `json:"created"`
+	Active  bool   `json:"active"`
 }
 
 type Service struct {
@@ -138,10 +139,13 @@ func (s *Service) Provision(ctx context.Context, assertion string) (*ProvisionRe
 	if err != nil {
 		return nil, err
 	}
+	if err := s.syncActive(ctx, user, claims); err != nil {
+		return nil, err
+	}
 	if err := s.syncAdminFlags(ctx, user, claims); err != nil {
 		return nil, err
 	}
-	return &ProvisionResult{UserID: user.ID, Email: user.Email, Created: created}, nil
+	return &ProvisionResult{UserID: user.ID, Email: user.Email, Created: created, Active: user.IsActive}, nil
 }
 
 func (s *Service) authenticate(ctx context.Context, raw string, purpose Purpose) (*types.User, bool, error) {
@@ -151,6 +155,9 @@ func (s *Service) authenticate(ctx context.Context, raw string, purpose Purpose)
 	}
 	user, created, err := s.ensureUser(ctx, claims)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := s.syncActive(ctx, user, claims); err != nil {
 		return nil, false, err
 	}
 	if !user.IsActive {
@@ -297,6 +304,21 @@ func (s *Service) usernameTaken(ctx context.Context, username string) (bool, err
 		return false, err
 	}
 	return existing != nil, nil
+}
+
+// syncActive applies the box-im account status carried by the assertion.
+// box-im is the source of truth: banning there disables the WeKnora account
+// and revokes its sessions, and the next assertion after unbanning restores it.
+func (s *Service) syncActive(ctx context.Context, user *types.User, claims *Claims) error {
+	if claims.Active == nil || user.IsActive == *claims.Active {
+		return nil
+	}
+	updated, err := s.users.SetUserActive(ctx, user.ID, "", *claims.Active)
+	if err != nil {
+		return fmt.Errorf("federation: set user %s active=%t: %w", user.ID, *claims.Active, err)
+	}
+	user.IsActive = updated.IsActive
+	return nil
 }
 
 func (s *Service) syncAdminFlags(ctx context.Context, user *types.User, claims *Claims) error {

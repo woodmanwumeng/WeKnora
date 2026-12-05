@@ -45,8 +45,11 @@ type Claims struct {
 	PreferredUsername string
 	Name              string
 	Avatar            string
-	IssuedAt          time.Time
-	ExpiresAt         time.Time
+	// Active mirrors whether the box-im account may sign in. Nil leaves the
+	// WeKnora account status unchanged.
+	Active    *bool
+	IssuedAt  time.Time
+	ExpiresAt time.Time
 }
 
 func (claims *Claims) BoxIMUID() string {
@@ -64,6 +67,7 @@ type assertionClaims struct {
 	PreferredUsername string   `json:"preferred_username"`
 	Name              string   `json:"name"`
 	Avatar            string   `json:"avatar"`
+	Active            *bool    `json:"active"`
 }
 
 type Verifier struct {
@@ -149,6 +153,7 @@ func (verifier *Verifier) checkClaims(parsed *assertionClaims, want Purpose) (*C
 		PreferredUsername: parsed.PreferredUsername,
 		Name:              parsed.Name,
 		Avatar:            parsed.Avatar,
+		Active:            parsed.Active,
 		IssuedAt:          issuedAt,
 		ExpiresAt:         expiresAt,
 	}, nil

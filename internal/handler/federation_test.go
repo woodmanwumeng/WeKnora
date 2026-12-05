@@ -311,3 +311,29 @@ func TestFederationSSOUnsuccessfulResponse(t *testing.T) {
 		t.Fatalf("location = %q", got)
 	}
 }
+
+func TestFederationSSORedirectToEmbeddedPage(t *testing.T) {
+	r := newFederationTestRouter(&fakeFederationService{
+		sso: func(context.Context, string) (*types.OIDCCallbackResponse, error) {
+			return &types.OIDCCallbackResponse{Success: true, User: &types.User{ID: "u3"}, Token: "t"}, nil
+		},
+	})
+	cases := map[string]string{
+		"/embedded/10001/agents":         federationTestFrontend + "/embedded/10001/agents#oidc_result=",
+		"/embedded/10001":                federationTestFrontend + "/embedded/10001#oidc_result=",
+		"https://evil.example/":          federationTestFrontend + "/#oidc_result=",
+		"//evil.example/embedded/1":      federationTestFrontend + "/#oidc_result=",
+		"/platform/knowledge-bases":      federationTestFrontend + "/#oidc_result=",
+		"/embedded/1/../../platform":     federationTestFrontend + "/#oidc_result=",
+		"/embedded/10001/agents?x=1#y=2": federationTestFrontend + "/#oidc_result=",
+	}
+	for redirect, want := range cases {
+		req := httptest.NewRequest(http.MethodGet,
+			"/auth/federation/sso?ticket=t1&redirect="+url.QueryEscape(redirect), nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if location := w.Header().Get("Location"); !strings.HasPrefix(location, want) {
+			t.Errorf("redirect %q: location = %q, want prefix %q", redirect, location, want)
+		}
+	}
+}

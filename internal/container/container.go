@@ -283,6 +283,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewEvaluationService))
 	must(container.Provide(service.NewUserService))
 	must(container.Provide(federation.NewService))
+	// SynLink bot spaces: profile storage, tenant events and the space
+	// service. The decorators publish membership and deletion events from
+	// every caller of the upstream services.
+	must(container.Provide(federation.NewBotProfileRepository))
+	must(container.Provide(federation.NewEventPublisher))
+	must(container.Provide(federation.NewSpaceService))
+	must(container.Decorate(federation.DecorateTenantMemberService))
+	must(container.Decorate(federation.DecorateTenantService))
 	must(container.Provide(service.NewSystemSettingService))
 	must(container.Provide(service.NewModelCatalogService))
 	must(container.Provide(func(
@@ -712,6 +720,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
 	must(container.Provide(handler.NewFederationHandler))
+	must(container.Provide(handler.NewFederationSpaceHandler))
 	must(container.Provide(service.NewDocumentProgressService))
 	must(container.Provide(handler.NewSystemHandler))
 	// Dig resolves exact types; adapt the registered service to the handler's
