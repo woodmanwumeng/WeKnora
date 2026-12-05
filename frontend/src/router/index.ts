@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { defineComponent } from 'vue'
+import { defineComponent, h } from 'vue'
 import type { RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
@@ -10,6 +10,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import i18n from '@/i18n'
 import { normalizeSettingsSection } from '@/config/settingsRoute'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
+import { embeddedAllowedPath, embeddedLandingPath, isEmbedded } from '@/utils/embedded'
 
 /** Lite /桌面 WebView 硬刷新时可能只打开 `/`，用 session 记住上次页面以便恢复 */
 const LITE_LAST_PATH_KEY = 'weknora_lite_last_path'
@@ -18,6 +19,16 @@ const LITE_LAST_PATH_KEY = 'weknora_lite_last_path'
 // the path is /platform/settings, so this route only has to own the URL.
 // Rendering Settings.vue here would mount a second, independent copy.
 const SettingsRouteOutlet = defineComponent({ name: 'SettingsRouteOutlet', render: () => null })
+
+const EMBEDDED_UNAVAILABLE_PATH = '/embedded-unavailable'
+
+// 嵌入页不显示登录表单和建空间引导：会话失效或不是该空间成员时只提示回到 box-im 重新打开。
+const EmbeddedUnavailable = defineComponent({
+  name: 'EmbeddedUnavailable',
+  render: () =>
+    h('div', { style: 'padding:48px 24px;text-align:center;color:var(--td-text-color-secondary)' },
+      '管理页会话已失效或无权访问该空间，请在 box-im 中重新打开。'),
+})
 
 function isLiteEdition(authStore: ReturnType<typeof useAuthStore>) {
   return authStore.isLiteMode || localStorage.getItem('weknora_lite_mode') === 'true'
@@ -53,6 +64,16 @@ const router = createRouter({
       path: "/login",
       name: "login",
       component: () => import("../views/auth/Login.vue"),
+      meta: { requiresAuth: false, requiresInit: false }
+    },
+    {
+      // box-im 嵌入入口；空间已由 initEmbedded 记下，这里只换到落地页并保留 OIDC 回跳的 hash
+      path: "/embedded/:tenantId(\\d+)/:rest(.*)*",
+      redirect: (to) => ({ path: embeddedLandingPath(), hash: to.hash }),
+    },
+    {
+      path: EMBEDDED_UNAVAILABLE_PATH,
+      component: EmbeddedUnavailable,
       meta: { requiresAuth: false, requiresInit: false }
     },
     // Embed chat is a separate entry (embed.html + embed-main.ts), not this SPA.
@@ -293,6 +314,18 @@ router.beforeEach(async (to, from, next) => {
   if (hasPendingOIDCCallback()) {
     next()
     return
+  }
+
+  // 嵌入页只提供管理页面，对话、空间切换、组织等入口一律回到落地页
+  if (isEmbedded() && to.path !== EMBEDDED_UNAVAILABLE_PATH) {
+    if (to.path === '/login' || to.path === '/onboarding/workspace') {
+      next({ path: EMBEDDED_UNAVAILABLE_PATH, replace: true })
+      return
+    }
+    if (!embeddedAllowedPath(to.path)) {
+      next({ path: embeddedLandingPath(), replace: true })
+      return
+    }
   }
 
   // Preserve bookmarks for tools that have moved out of Settings.

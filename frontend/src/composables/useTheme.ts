@@ -93,6 +93,11 @@ export function initTheme() {
   })
 }
 
+/** Apply a theme for this page only (embedded frames); the stored preference is untouched. */
+export function previewTheme(mode: ThemeMode) {
+  applyTheme(mode)
+}
+
 /** Re-read preferences from storage (call after login / logout). */
 export function reloadThemeFromStorage() {
   migratePreferencesIntoUser()

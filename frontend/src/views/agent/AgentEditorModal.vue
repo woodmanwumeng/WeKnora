@@ -68,7 +68,7 @@
                 $t('agent.editor.normalDesc') }}</p>
             </div>
             <div class="setting-control">
-              <t-radio-group v-model="agentMode" :disabled="isBuiltinAgent" data-guide="agent-create-mode">
+              <t-radio-group v-model="agentMode" :disabled="isBuiltinAgent || isProtectedAgent" data-guide="agent-create-mode">
                 <t-radio-button value="quick-answer">
                   {{ $t('agent.type.normal') }}
                 </t-radio-button>
@@ -3599,6 +3599,9 @@ watch(
 const isBuiltinAgent = computed(() => {
   return formData.value.is_builtin === true;
 });
+
+// 空间协调智能体：服务端禁止切出智能推理模式
+const isProtectedAgent = computed(() => formData.value.config?.protected === true);
 
 // 系统提示词的 placeholder
 const systemPromptPlaceholder = computed(() => {

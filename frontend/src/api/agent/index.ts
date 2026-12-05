@@ -33,7 +33,9 @@ export interface QuestionSuggestionConfig {
 
 export interface CustomAgentConfig {
   // ===== 基础设置 =====
-  agent_mode?: 'quick-answer' | 'smart-reasoning';  // 运行模式：quick-answer=RAG模式, smart-reasoning=ReAct Agent模式
+  agent_mode?: 'quick-answer' | 'smart-reasoning';
+  // 空间协调智能体（synlink）：不可删除，不可离开智能推理模式；只读，由服务端维护
+  protected?: boolean;  // 运行模式：quick-answer=RAG模式, smart-reasoning=ReAct Agent模式
   // 智能推理模式下的类型预设，用于一键应用"系统提示词 + 工具 + KB 兼容性"组合
   // 仅在 agent_mode === 'smart-reasoning' 时生效；quick-answer 模式忽略
   agent_type?: AgentType;

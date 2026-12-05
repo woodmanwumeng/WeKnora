@@ -81,6 +81,7 @@ import { makeSteerClientId } from '@/utils/steerId'
 import SandboxCommandProgress from './SandboxCommandProgress.vue'
 import AgentStreamDisplay from '@/views/chat/components/AgentStreamDisplay.vue'
 import i18n from '@/i18n'
+import { selectedTenantHeader } from '@/utils/embedded'
 
 const props = defineProps<{
   configId: string
@@ -234,7 +235,7 @@ function stop() {
 async function follow(run: number): Promise<boolean> {
   const url = `${getApiBaseUrl()}${configSkillTranscriptUrl(props.configId, props.skillId)}`
   const token = localStorage.getItem('weknora_token')
-  const tenantId = localStorage.getItem('weknora_selected_tenant_id')
+  const tenantId = selectedTenantHeader()
   const ac = new AbortController()
   controller = ac
   if (run !== openRun) {

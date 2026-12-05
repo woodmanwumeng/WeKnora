@@ -13,6 +13,7 @@ import { consumePendingTenantSwitchToast } from '@/utils/tenantSwitch'
 import { useRoleLabel } from '@/composables/useRoleLabel'
 import { notifyLoginSuccess } from '@/utils/loginNotify'
 import { renderWorkspaceNotifyContent } from '@/utils/workspaceNotifyContent'
+import { embeddedLandingPath, isEmbedded } from '@/utils/embedded'
 
 // TDesign locale configs
 import enUSConfig from 'tdesign-vue-next/esm/locale/en_US'
@@ -110,6 +111,12 @@ const persistOIDCLoginResponse = async (response: any) => {
 
   await syncOIDCUserContext()
 
+  if (isEmbedded()) {
+    await nextTick()
+    router.replace(embeddedLandingPath())
+    return
+  }
+
   // OIDC 跳转前暂存的邀请 token：拿到会话后兑换并进入对应空间。
   const pendingInviteToken = sessionStorage.getItem('weknora_pending_invite_token')
   if (pendingInviteToken) {
@@ -157,7 +164,7 @@ const handleGlobalOIDCCallback = async () => {
     if (response.success) {
       clearOIDCCallbackState('/')
       await persistOIDCLoginResponse(response)
-      notifyLoginSuccess(response, t, tm, formatRole, roleIcon)
+      if (!isEmbedded()) notifyLoginSuccess(response, t, tm, formatRole, roleIcon)
       return
     }
 

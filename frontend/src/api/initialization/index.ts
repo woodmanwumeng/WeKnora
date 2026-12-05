@@ -1,6 +1,7 @@
 import { get, post, put } from '../../utils/request';
 import { getApiBaseUrl } from '../../utils/api-base';
 import i18n from '@/i18n'
+import { selectedTenantHeader } from '@/utils/embedded'
 import type { ModelCapabilities, ModelSpecOverride, ReasoningEffortLevel } from '../model'
 
 const t = (key: string) => i18n.global.t(key)
@@ -476,7 +477,7 @@ export function testMultimodalFunction(testData: {
         // 跨空间访问请求头：直接附，避免 short-circuit "selectedTenantId
         // === defaultTenantId 时不附" 在某些边角下让 header 静默丢失。
         // 与 utils/request.ts、api/chat/streame.ts 行为一致。
-        const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id');
+        const selectedTenantId = selectedTenantHeader();
         if (selectedTenantId) {
             headers['X-Tenant-ID'] = selectedTenantId;
         }

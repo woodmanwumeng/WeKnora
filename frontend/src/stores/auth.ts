@@ -15,6 +15,7 @@ import { useOrganizationStore } from '@/stores/organization'
 import { createSequencedRefresh } from '@/stores/sequencedRefresh'
 import { invalidateAuthRefresh } from '@/utils/authRefresh'
 import { clearProtectedFileCache } from '@/utils/security'
+import { embeddedTenantId, isEmbedded, tenantStorage } from '@/utils/embedded'
 
 /** 登出时丢弃 Pinia 内的空间级资源缓存，避免 SPA 重登复用上一账号数据。 */
 function clearSessionResourceCaches() {
@@ -204,9 +205,9 @@ export const useAuthStore = defineStore('auth', () => {
   const setTenant = (tenantData: TenantInfo | null) => {
     tenant.value = tenantData
     if (tenantData) {
-      localStorage.setItem('weknora_tenant', JSON.stringify(tenantData))
+      tenantStorage.setItem('weknora_tenant', JSON.stringify(tenantData))
     } else {
-      localStorage.removeItem('weknora_tenant')
+      tenantStorage.removeItem('weknora_tenant')
       setSelectedTenant(null, null)
     }
   }
@@ -224,15 +225,15 @@ export const useAuthStore = defineStore('auth', () => {
   const setKnowledgeBases = (kbList: KnowledgeBaseInfo[]) => {
     // 确保输入是数组
     knowledgeBases.value = Array.isArray(kbList) ? kbList : []
-    localStorage.setItem('weknora_knowledge_bases', JSON.stringify(knowledgeBases.value))
+    tenantStorage.setItem('weknora_knowledge_bases', JSON.stringify(knowledgeBases.value))
   }
 
   const setCurrentKnowledgeBase = (kb: KnowledgeBaseInfo | null) => {
     currentKnowledgeBase.value = kb
     if (kb) {
-      localStorage.setItem('weknora_current_kb', JSON.stringify(kb))
+      tenantStorage.setItem('weknora_current_kb', JSON.stringify(kb))
     } else {
-      localStorage.removeItem('weknora_current_kb')
+      tenantStorage.removeItem('weknora_current_kb')
     }
   }
 
@@ -244,6 +245,9 @@ export const useAuthStore = defineStore('auth', () => {
   // only on an actual tenant change, so logout / init paths are not touched.
   const clearTenantScopedClientState = () => {
     clearProtectedFileCache()
+    // An embedded frame is pinned to one space and must not reset the chat
+    // selections the standalone UI keeps in shared localStorage.
+    if (isEmbedded()) return
     try {
       // The last-chat-model key is user-namespaced via preferenceStorage,
       // but model ids are still tenant-scoped, so a tenant change voids the
@@ -251,7 +255,7 @@ export const useAuthStore = defineStore('auth', () => {
       // browsers upgraded from before user scoping.
       safeRemoveItem(userKey('last_chat_model'))
       safeRemoveItem('weknora_last_chat_model_id')
-      localStorage.removeItem('weknora_current_kb')
+      tenantStorage.removeItem('weknora_current_kb')
       const raw = localStorage.getItem('WeKnora_settings')
       if (raw) {
         const parsed = JSON.parse(raw)
@@ -277,19 +281,22 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  const setSelectedTenant = (tenantId: number | null, tenantName: string | null = null) => {
+  const setSelectedTenant = (requestedTenantId: number | null, tenantName: string | null = null) => {
+    // An embedded frame always works on the space in its URL.
+    const pinned = embeddedTenantId()
+    const tenantId = pinned ? Number(pinned) : requestedTenantId
     const previousTenantId = selectedTenantId.value
     const tenantChanged = previousTenantId !== tenantId
     selectedTenantId.value = tenantId
     selectedTenantName.value = tenantName
     if (tenantId !== null) {
-      localStorage.setItem('weknora_selected_tenant_id', String(tenantId))
+      tenantStorage.setItem('weknora_selected_tenant_id', String(tenantId))
       if (tenantName) {
-        localStorage.setItem('weknora_selected_tenant_name', tenantName)
+        tenantStorage.setItem('weknora_selected_tenant_name', tenantName)
       }
     } else {
-      localStorage.removeItem('weknora_selected_tenant_id')
-      localStorage.removeItem('weknora_selected_tenant_name')
+      tenantStorage.removeItem('weknora_selected_tenant_id')
+      tenantStorage.removeItem('weknora_selected_tenant_name')
     }
     if (tenantChanged) {
       clearTenantScopedClientState()
@@ -304,7 +311,7 @@ export const useAuthStore = defineStore('auth', () => {
     list: Array<{ tenant_id: number; tenant_name?: string; role: string }>
   ) => {
     memberships.value = Array.isArray(list) ? list : []
-    localStorage.setItem('weknora_memberships', JSON.stringify(memberships.value))
+    tenantStorage.setItem('weknora_memberships', JSON.stringify(memberships.value))
   }
 
   // setPendingInvitationCount is the explicit setter used by the
@@ -475,14 +482,14 @@ export const useAuthStore = defineStore('auth', () => {
 
     // 清空localStorage
     localStorage.removeItem('weknora_user')
-    localStorage.removeItem('weknora_tenant')
+    tenantStorage.removeItem('weknora_tenant')
     localStorage.removeItem('weknora_token')
     localStorage.removeItem('weknora_refresh_token')
-    localStorage.removeItem('weknora_knowledge_bases')
-    localStorage.removeItem('weknora_current_kb')
-    localStorage.removeItem('weknora_selected_tenant_id')
-    localStorage.removeItem('weknora_selected_tenant_name')
-    localStorage.removeItem('weknora_memberships')
+    tenantStorage.removeItem('weknora_knowledge_bases')
+    tenantStorage.removeItem('weknora_current_kb')
+    tenantStorage.removeItem('weknora_selected_tenant_id')
+    tenantStorage.removeItem('weknora_selected_tenant_name')
+    tenantStorage.removeItem('weknora_memberships')
     localStorage.removeItem('weknora_lite_mode')
     isLiteMode.value = false
     try {
@@ -496,13 +503,13 @@ export const useAuthStore = defineStore('auth', () => {
   const initFromStorage = () => {
     // 从localStorage恢复状态
     const storedUser = localStorage.getItem('weknora_user')
-    const storedTenant = localStorage.getItem('weknora_tenant')
+    const storedTenant = tenantStorage.getItem('weknora_tenant')
     const storedToken = localStorage.getItem('weknora_token')
     const storedRefreshToken = localStorage.getItem('weknora_refresh_token')
-    const storedKnowledgeBases = localStorage.getItem('weknora_knowledge_bases')
-    const storedCurrentKb = localStorage.getItem('weknora_current_kb')
-    const storedSelectedTenantId = localStorage.getItem('weknora_selected_tenant_id')
-    const storedSelectedTenantName = localStorage.getItem('weknora_selected_tenant_name')
+    const storedKnowledgeBases = tenantStorage.getItem('weknora_knowledge_bases')
+    const storedCurrentKb = tenantStorage.getItem('weknora_current_kb')
+    const storedSelectedTenantId = tenantStorage.getItem('weknora_selected_tenant_id')
+    const storedSelectedTenantName = tenantStorage.getItem('weknora_selected_tenant_name')
 
     if (storedUser) {
       try {
@@ -563,7 +570,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
     }
 
-    const storedMemberships = localStorage.getItem('weknora_memberships')
+    const storedMemberships = tenantStorage.getItem('weknora_memberships')
     if (storedMemberships) {
       try {
         const parsed = JSON.parse(storedMemberships)
@@ -575,6 +582,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     isLiteMode.value = localStorage.getItem('weknora_lite_mode') === 'true'
+
+    const pinned = embeddedTenantId()
+    if (pinned) {
+      selectedTenantId.value = Number(pinned)
+    }
   }
 
   // 初始化时从localStorage恢复状态

@@ -1,25 +1,27 @@
 <template>
     <div class="main" ref="dropzone" :style="{ '--sidebar-width': `${uiStore.sidebarDisplayWidth}px` }">
-        <Menu></Menu>
+        <Menu v-if="!embedded"></Menu>
         <div v-if="isRouterAlive" class="platform-route-outlet">
             <RouterView />
         </div>
         <!-- WeKnora 助手：停靠时作为布局右栏挤压页面，悬浮时浮在页面上；都不加遮罩，
              跨页面保留会话，从侧栏、右侧边缘按钮或命令面板唤出（设置里可选） -->
-        <AssistantPanel />
-        <AssistantLauncher />
-        <AssistantPageBridge />
+        <template v-if="!embedded">
+            <AssistantPanel />
+            <AssistantLauncher />
+            <AssistantPageBridge />
+        </template>
         <div class="upload-mask" v-show="ismask">
             <UploadMask></UploadMask>
         </div>
         <!-- 全局设置模态框，供所有 platform 子路由使用 -->
         <Settings />
         <!-- 全局命令面板 (⌘K)，随 platform 路由存活 -->
-        <GlobalCommandPalette />
+        <GlobalCommandPalette v-if="!embedded" />
         <!-- 知识库文件上传进度浮层：上传队列放在 store 里，切换页面不中断 -->
         <UploadTasksPanel />
         <!-- 带遮罩层的新手引导：首次进入自动开启，可从用户菜单顶部昵称旁帮助按钮重新打开 -->
-        <NewUserGuide />
+        <NewUserGuide v-if="!embedded" />
     </div>
 </template>
 <script setup lang="ts">
@@ -41,6 +43,8 @@ import { getKnowledgeBaseById } from '@/api/knowledge-base/index'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { collectDroppedFiles } from './collectDroppedFiles'
+import { EMBED_THEME_MESSAGE, isEmbedded } from '@/utils/embedded'
+import { previewTheme } from '@/composables/useTheme'
 
 const route = useRoute();
 const router = useRouter();
@@ -48,6 +52,15 @@ const commandPaletteStore = useCommandPaletteStore();
 const uiStore = useUIStore();
 let ismask = ref(false)
 const { t } = useI18n();
+
+// box-im 嵌入时只保留管理页面，主题由嵌入方通过同源 postMessage 下发
+const embedded = isEmbedded()
+const handleEmbedMessage = (event: MessageEvent) => {
+    if (event.origin !== window.location.origin) return
+    const data = event.data as { type?: unknown; mode?: unknown } | null
+    if (data?.type !== EMBED_THEME_MESSAGE) return
+    if (data.mode === 'light' || data.mode === 'dark') previewTheme(data.mode)
+}
 
 const isRouterAlive = ref(true)
 const reloadApp = () => {
@@ -204,6 +217,7 @@ onMounted(() => {
     document.addEventListener('dragover', handleGlobalDragOver, true);
     document.addEventListener('dragleave', handleGlobalDragLeave, true);
     document.addEventListener('drop', handleGlobalDrop, true);
+    if (embedded) window.addEventListener('message', handleEmbedMessage);
     if (isWailsDesktop) {
         window.addEventListener('keydown', handleGlobalKeyDown);
         // @ts-ignore
@@ -215,7 +229,7 @@ onMounted(() => {
     // /platform/knowledge-search?q=foo 重定向后携带 ?cmdk=foo
     maybeOpenCmdkFromRoute()
     // 后台预取对话输入栏资源，进入 creatChat / chat 时复用缓存
-    void useChatResourcesStore().prefetchChatInput()
+    if (!embedded) void useChatResourcesStore().prefetchChatInput()
 });
 
 // 监听路由变化，兼容 SPA 内部跳转时的 ?cmdk= 参数
@@ -239,6 +253,7 @@ onUnmounted(() => {
     document.removeEventListener('dragover', handleGlobalDragOver, true);
     document.removeEventListener('dragleave', handleGlobalDragLeave, true);
     document.removeEventListener('drop', handleGlobalDrop, true);
+    if (embedded) window.removeEventListener('message', handleEmbedMessage);
     if (isWailsDesktop) {
         window.removeEventListener('keydown', handleGlobalKeyDown);
         // @ts-ignore

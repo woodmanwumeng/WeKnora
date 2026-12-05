@@ -5,6 +5,7 @@ import i18n from '@/i18n'
 import { getApiBaseUrl } from './api-base';
 import { isSkillBundleUploadUrl } from './uploadLimit';
 import { isTimeoutError, uploadTimeoutMs } from './requestTimeouts';
+import { selectedTenantHeader } from './embedded';
 import {
   forceReloginRedirect,
   isEmbedPage,
@@ -96,7 +97,7 @@ instance.interceptors.request.use(
     // 后端 IsTenantAccessible 已经允许 header 指向 home 空间（自家），
     // 所以无脑附不会引入新风险。
     if (!isEmbedAuth && !isEmbedPath) {
-      const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id');
+      const selectedTenantId = selectedTenantHeader();
       if (selectedTenantId) {
         config.headers["X-Tenant-ID"] = selectedTenantId;
       }
