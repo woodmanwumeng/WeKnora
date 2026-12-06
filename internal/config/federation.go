@@ -20,6 +20,10 @@ type FederationConfig struct {
 	EmailDomain  string        `yaml:"email_domain"   json:"email_domain"`
 	ClockSkew    time.Duration `yaml:"clock_skew"     json:"clock_skew"`
 	JWKSCacheTTL time.Duration `yaml:"jwks_cache_ttl" json:"jwks_cache_ttl"`
+	// SharedOrgID names the organization every bot space joins as a viewer,
+	// so knowledge bases shared into it are available to all spaces. Empty
+	// disables the automatic membership.
+	SharedOrgID string `yaml:"shared_org_id" json:"shared_org_id"`
 }
 
 func applyFederationEnvOverrides(cfg *Config) {
@@ -42,6 +46,9 @@ func applyFederationEnvOverrides(cfg *Config) {
 	}
 	if value := strings.TrimSpace(os.Getenv("FEDERATION_EMAIL_DOMAIN")); value != "" {
 		federation.EmailDomain = value
+	}
+	if value := strings.TrimSpace(os.Getenv("FEDERATION_SHARED_ORG_ID")); value != "" {
+		federation.SharedOrgID = value
 	}
 	if value, ok := parseFederationDuration("FEDERATION_CLOCK_SKEW"); ok {
 		federation.ClockSkew = value

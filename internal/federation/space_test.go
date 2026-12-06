@@ -32,6 +32,11 @@ type spaceFixture struct {
 
 func newSpaceFixture(t *testing.T) *spaceFixture {
 	t.Helper()
+	return newSpaceFixtureWithSharedOrg(t, "")
+}
+
+func newSpaceFixtureWithSharedOrg(t *testing.T, sharedOrgID string) *spaceFixture {
+	t.Helper()
 	dsn := "file:" + filepath.Join(t.TempDir(), "spaces.db") + "?_busy_timeout=10000"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Discard})
 	require.NoError(t, err)
@@ -40,12 +45,13 @@ func newSpaceFixture(t *testing.T) *spaceFixture {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(
 		&types.Tenant{}, &types.TenantMember{}, &types.CustomAgent{}, &federation.BotProfile{}, &types.Model{},
+		&types.Organization{}, &types.OrganizationTenantMember{}, &types.KnowledgeBaseShare{}, &types.AgentShare{},
 	))
 
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
-	cfg := &config.Config{Federation: &config.FederationConfig{Enable: true}}
+	cfg := &config.Config{Federation: &config.FederationConfig{Enable: true, SharedOrgID: sharedOrgID}}
 	events := federation.NewEventPublisher(cfg, rdb)
 
 	memberRepo := apprepo.NewTenantMemberRepository(db)
@@ -55,13 +61,15 @@ func newSpaceFixture(t *testing.T) *spaceFixture {
 	members := federation.DecorateTenantMemberService(
 		service.NewTenantMemberService(memberRepo, nil, nil, nil), events)
 	agents := apprepo.NewCustomAgentRepository(db)
+	orgs := service.NewOrganizationService(apprepo.NewOrganizationRepository(db), apprepo.NewUserRepository(db),
+		apprepo.NewKBShareRepository(db), apprepo.NewAgentShareRepository(db))
 	return &spaceFixture{
 		db:      db,
 		rdb:     rdb,
 		agents:  agents,
 		members: members,
 		spaces: federation.NewSpaceService(cfg, profiles, tenants, agents, memberRepo,
-			apprepo.NewModelRepository(db), events),
+			apprepo.NewModelRepository(db), orgs, events),
 	}
 }
 

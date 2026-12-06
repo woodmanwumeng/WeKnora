@@ -14,6 +14,7 @@ import (
 	"go.uber.org/dig"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/federation"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -51,6 +52,18 @@ func runStartupBootstrap(c *dig.Container) {
 		}
 	}); err != nil {
 		logger.Warnf(ctx, "[bootstrap] failed to resolve TenantAPIKeyService: %v", err)
+	}
+
+	// SynLink: enrol bot spaces in FEDERATION_SHARED_ORG_ID. A nil
+	// SpaceService (federation disabled) makes this a no-op.
+	if err := c.Invoke(func(spaces *federation.SpaceService) {
+		if n, err := spaces.SyncSharedOrg(ctx); err != nil {
+			logger.Warnf(ctx, "[bootstrap] shared organization sync failed: %v", err)
+		} else if n > 0 {
+			logger.Infof(ctx, "[bootstrap] enrolled %d space(s) in the shared organization", n)
+		}
+	}); err != nil {
+		logger.Warnf(ctx, "[bootstrap] failed to resolve SpaceService: %v", err)
 	}
 
 	email := strings.TrimSpace(os.Getenv(bootstrapEnvVar))

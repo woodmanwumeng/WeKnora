@@ -23,8 +23,11 @@ type SpaceService struct {
 	agents   interfaces.CustomAgentRepository
 	members  interfaces.TenantMemberRepository
 	models   interfaces.ModelRepository
+	orgs     interfaces.OrganizationService
 	events   *EventPublisher
-	now      func() time.Time
+	// sharedOrgID is the organization every space joins; empty disables it.
+	sharedOrgID string
+	now         func() time.Time
 }
 
 // NewSpaceService returns nil when federation is disabled.
@@ -35,14 +38,15 @@ func NewSpaceService(
 	agents interfaces.CustomAgentRepository,
 	members interfaces.TenantMemberRepository,
 	models interfaces.ModelRepository,
+	orgs interfaces.OrganizationService,
 	events *EventPublisher,
 ) *SpaceService {
 	if cfg == nil || cfg.Federation == nil || !cfg.Federation.Enable {
 		return nil
 	}
 	return &SpaceService{
-		profiles: profiles, tenants: tenants, agents: agents, members: members, models: models, events: events,
-		now: time.Now,
+		profiles: profiles, tenants: tenants, agents: agents, members: members, models: models, orgs: orgs,
+		events: events, sharedOrgID: strings.TrimSpace(cfg.Federation.SharedOrgID), now: time.Now,
 	}
 }
 
@@ -154,6 +158,9 @@ func (s *SpaceService) CreateSpace(ctx context.Context, creatorID string, req Cr
 		s.rollbackTenant(ctx, tenant.ID)
 		return nil, err
 	}
+	if err := s.joinSharedOrg(ctx, tenant.ID, creatorID); err != nil {
+		logger.Warnf(ctx, "Space %d did not join shared organization %s: %v", tenant.ID, s.sharedOrgID, err)
+	}
 	return &SpaceView{
 		BotProfile:  *profile,
 		Name:        tenant.Name,
@@ -248,6 +255,9 @@ func (s *SpaceService) ListSpaces(ctx context.Context) ([]SpaceSummary, error) {
 func (s *SpaceService) DeleteSpace(ctx context.Context, tenantID uint64) error {
 	if _, err := s.profiles.Get(ctx, tenantID); err != nil {
 		return err
+	}
+	if err := s.leaveSharedOrg(ctx, tenantID); err != nil {
+		logger.Warnf(ctx, "Space %d did not leave shared organization %s: %v", tenantID, s.sharedOrgID, err)
 	}
 	return s.tenants.DeleteTenant(ctx, tenantID)
 }
