@@ -46,6 +46,7 @@ func newSpaceFixtureWithSharedOrg(t *testing.T, sharedOrgID string) *spaceFixtur
 	require.NoError(t, db.AutoMigrate(
 		&types.Tenant{}, &types.TenantMember{}, &types.CustomAgent{}, &federation.BotProfile{}, &types.Model{},
 		&types.Organization{}, &types.OrganizationTenantMember{}, &types.KnowledgeBaseShare{}, &types.AgentShare{},
+		&types.TenantDisabledSharedAgent{}, &types.User{},
 	))
 
 	mr := miniredis.RunT(t)
@@ -61,15 +62,19 @@ func newSpaceFixtureWithSharedOrg(t *testing.T, sharedOrgID string) *spaceFixtur
 	members := federation.DecorateTenantMemberService(
 		service.NewTenantMemberService(memberRepo, nil, nil, nil), events)
 	agents := apprepo.NewCustomAgentRepository(db)
-	orgs := service.NewOrganizationService(apprepo.NewOrganizationRepository(db), apprepo.NewUserRepository(db),
+	orgRepo := apprepo.NewOrganizationRepository(db)
+	orgs := service.NewOrganizationService(orgRepo, apprepo.NewUserRepository(db),
 		apprepo.NewKBShareRepository(db), apprepo.NewAgentShareRepository(db))
+	shares := service.NewAgentShareService(apprepo.NewAgentShareRepository(db),
+		apprepo.NewTenantDisabledSharedAgentRepository(db), orgRepo, agents, apprepo.NewUserRepository(db),
+		apprepo.NewWebSearchProviderRepository(db), apprepo.NewKnowledgeBaseRepository(db))
 	return &spaceFixture{
 		db:      db,
 		rdb:     rdb,
 		agents:  agents,
 		members: members,
 		spaces: federation.NewSpaceService(cfg, profiles, tenants, agents, memberRepo,
-			apprepo.NewModelRepository(db), orgs, events),
+			apprepo.NewModelRepository(db), orgs, shares, events),
 	}
 }
 

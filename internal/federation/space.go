@@ -24,6 +24,7 @@ type SpaceService struct {
 	members  interfaces.TenantMemberRepository
 	models   interfaces.ModelRepository
 	orgs     interfaces.OrganizationService
+	shares   interfaces.AgentShareService
 	events   *EventPublisher
 	// sharedOrgID is the organization every space joins; empty disables it.
 	sharedOrgID string
@@ -39,6 +40,7 @@ func NewSpaceService(
 	members interfaces.TenantMemberRepository,
 	models interfaces.ModelRepository,
 	orgs interfaces.OrganizationService,
+	shares interfaces.AgentShareService,
 	events *EventPublisher,
 ) *SpaceService {
 	if cfg == nil || cfg.Federation == nil || !cfg.Federation.Enable {
@@ -46,7 +48,7 @@ func NewSpaceService(
 	}
 	return &SpaceService{
 		profiles: profiles, tenants: tenants, agents: agents, members: members, models: models, orgs: orgs,
-		events: events, sharedOrgID: strings.TrimSpace(cfg.Federation.SharedOrgID), now: time.Now,
+		shares: shares, events: events, sharedOrgID: strings.TrimSpace(cfg.Federation.SharedOrgID), now: time.Now,
 	}
 }
 
@@ -375,6 +377,10 @@ type DelegateCandidate struct {
 	AgentID     string `json:"agent_id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	// Shared marks an agent of another space shared to this one through an
+	// organization; SourceName names that organization.
+	Shared     bool   `json:"shared,omitempty"`
+	SourceName string `json:"source_name,omitempty"`
 }
 
 // ModelOption is a chat model a coordinator may use.
@@ -433,10 +439,31 @@ func (s *SpaceService) candidates(ctx context.Context, tenantID uint64, coordina
 		return nil, err
 	}
 	out := []DelegateCandidate{}
+	seen := map[string]bool{}
 	for _, a := range agents {
 		if types.IsDelegationCandidate(coordinatorID, a) {
+			seen[a.ID] = true
 			out = append(out, DelegateCandidate{AgentID: a.ID, Name: a.Name, Description: a.Description})
 		}
+	}
+	if s.shares == nil {
+		return out, nil
+	}
+	shared, err := s.shares.ListSharedAgents(ctx, tenantID, types.TenantRoleFromContext(ctx))
+	if err != nil {
+		logger.Warnf(ctx, "List shared agents of tenant %d failed: %v", tenantID, err)
+		return out, nil
+	}
+	for _, info := range shared {
+		if info == nil || info.Agent == nil || info.Agent.TenantID == tenantID || seen[info.Agent.ID] ||
+			!types.IsDelegationCandidate(coordinatorID, info.Agent) {
+			continue
+		}
+		seen[info.Agent.ID] = true
+		out = append(out, DelegateCandidate{
+			AgentID: info.Agent.ID, Name: info.Agent.Name, Description: info.Agent.Description,
+			Shared: true, SourceName: info.OrgName,
+		})
 	}
 	return out, nil
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/Tencent/WeKnora/internal/federation"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -81,4 +82,41 @@ func TestSyncSharedOrgIsNoOpWhenUnset(t *testing.T) {
 	joined, err := f.spaces.SyncSharedOrg(context.Background())
 	require.NoError(t, err)
 	require.Zero(t, joined)
+}
+
+func TestCoordinatorCandidatesIncludeAgentsSharedToTheSpace(t *testing.T) {
+	f := newSpaceFixtureWithSharedOrg(t, sharedOrgID)
+	ctx := context.Background()
+	public := f.create(t, "bot.public", "公共")
+	seedSharedOrg(t, f, public.TenantID)
+	space := f.create(t, "bot.weather", "天气助手")
+	f.addAgent(t, space.TenantID, "weather", types.AgentModeSmartReasoning)
+	f.addAgent(t, public.TenantID, "policy", types.AgentModeSmartReasoning)
+	f.addAgent(t, public.TenantID, "unshared", types.AgentModeSmartReasoning)
+	for _, id := range []string{"policy", public.CoordinatorAgentID} {
+		require.NoError(t, f.db.Create(&types.AgentShare{
+			ID: "share-" + id, AgentID: id, OrganizationID: sharedOrgID, SharedByUserID: "admin-1",
+			SourceTenantID: public.TenantID, Permission: types.OrgRoleViewer,
+		}).Error)
+	}
+
+	view, err := f.spaces.GetCoordinator(ctx, space.TenantID)
+	require.NoError(t, err)
+	require.Len(t, view.Candidates, 2)
+	require.Equal(t, "weather", view.Candidates[0].AgentID)
+	require.False(t, view.Candidates[0].Shared)
+	require.Equal(t, "policy", view.Candidates[1].AgentID)
+	require.True(t, view.Candidates[1].Shared)
+	require.Equal(t, "全局共享", view.Candidates[1].SourceName)
+
+	allowlist := types.DelegationModeAllowlist
+	view, err = f.spaces.UpdateCoordinator(ctx, space.TenantID, federation.UpdateCoordinatorRequest{
+		Mode: &allowlist, AgentIDs: []string{"policy"},
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"policy"}, view.Delegation.AgentIDs)
+	_, err = f.spaces.UpdateCoordinator(ctx, space.TenantID, federation.UpdateCoordinatorRequest{
+		Mode: &allowlist, AgentIDs: []string{"unshared"},
+	}, false)
+	require.ErrorIs(t, err, federation.ErrInvalidSpace)
 }

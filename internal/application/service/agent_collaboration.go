@@ -35,13 +35,17 @@ type AgentCollaboration struct {
 	users         interfaces.UserService
 	members       interfaces.TenantMemberService
 	tenants       interfaces.TenantService
-	sessions      interfaces.SessionService
-	broker        *hitl.Broker
-	gate          approval.BuiltinApproval
-	streams       interfaces.StreamManager
-	ParentSteer   func(context.Context, *types.Session, *types.Message) types.SteerSink
-	ParentEvents  func(context.Context, *types.Session, *types.Message, *event.EventBus) func(context.Context) error
-	ChildEvents   func(context.Context, *types.Session, *types.Message, *event.EventBus) func(context.Context) error
+	// shares resolves agents shared to the workspace through organizations,
+	// which coordinators may delegate to. Nil limits delegation to the
+	// workspace's own agents.
+	shares       interfaces.AgentShareService
+	sessions     interfaces.SessionService
+	broker       *hitl.Broker
+	gate         approval.BuiltinApproval
+	streams      interfaces.StreamManager
+	ParentSteer  func(context.Context, *types.Session, *types.Message) types.SteerSink
+	ParentEvents func(context.Context, *types.Session, *types.Message, *event.EventBus) func(context.Context) error
+	ChildEvents  func(context.Context, *types.Session, *types.Message, *event.EventBus) func(context.Context) error
 }
 
 // NewAgentCollaboration constructs the service and its durable execution runtime.
@@ -52,6 +56,7 @@ func NewAgentCollaboration(
 	users interfaces.UserService,
 	members interfaces.TenantMemberService,
 	tenants interfaces.TenantService,
+	shares interfaces.AgentShareService,
 ) *AgentCollaboration {
 	s := &AgentCollaboration{
 		db:       db,
@@ -60,6 +65,7 @@ func NewAgentCollaboration(
 		users:    users,
 		members:  members,
 		tenants:  tenants,
+		shares:   shares,
 	}
 	s.Runtime = collaboration.New(collaboration.NewStore(db), s.run)
 	s.Runtime.WakeParent = s.resumeParent
@@ -237,15 +243,19 @@ func (s *AgentCollaboration) resolve(ctx context.Context, id string, level types
 func (s *AgentCollaboration) resolveDelegated(
 	ctx context.Context, id string, level types.AssistantAccessLevel, assistantParent bool,
 ) (string, error) {
-	a, err := s.agents.GetAgentByID(ctx, id)
+	a, shared, err := s.lookupDelegate(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	tenant, _ := types.TenantIDFromContext(ctx)
-	if a == nil || a.TenantID != tenant || !a.IsAgentMode() || types.GrantsOperationCatalog(a) ||
+	if a == nil || !a.IsAgentMode() || types.GrantsOperationCatalog(a) ||
 		id == types.BuiltinWikiFixerID ||
 		id == types.BuiltinSkillInstallerID {
-		return "", errors.New("only same-workspace reasoning agents without management privileges may be delegated")
+		return "", errors.New("only same-workspace or shared reasoning agents without management privileges may be delegated")
+	}
+	if shared {
+		// A shared agent runs in its owner's workspace and must never
+		// change anything there, as when run directly through a share.
+		level = types.AssistantAccessReadOnly
 	}
 	saved := delegatedConfig{Agent: *a, Access: level, AssistantParent: assistantParent}
 	saved.captureExecution(ctx)
@@ -655,21 +665,26 @@ func (s *AgentCollaboration) run(ctx context.Context, w collaboration.Work) (col
 				runErr = fmt.Errorf("agent executor panicked: %v", p)
 			}
 		}()
+		qaCtx, sharedAgent, ctxErr := s.sharedDelegateContext(ctx, w.Scope, &saved.Agent)
+		if ctxErr != nil {
+			return ctxErr
+		}
 		return s.sessions.AgentQA(
-			ctx,
+			qaCtx,
 			&types.QARequest{
-				Resume:             resume,
-				Mode:               saved.runMode(),
-				GrantSessionID:     w.Scope.SessionID,
-				Suspendable:        true,
-				Session:            session,
-				Query:              w.Run.Query,
-				AssistantMessageID: answer.ID,
-				UserMessageID:      userMsg.ID,
-				CustomAgent:        &saved.Agent,
-				SummaryModelID:     saved.modelID(),
-				WebSearchEnabled:   saved.Agent.Config.WebSearchEnabled,
-				AssistantAccess:    saved.Access,
+				Resume:              resume,
+				Mode:                saved.runMode(),
+				GrantSessionID:      w.Scope.SessionID,
+				Suspendable:         true,
+				Session:             session,
+				Query:               w.Run.Query,
+				AssistantMessageID:  answer.ID,
+				UserMessageID:       userMsg.ID,
+				CustomAgent:         &saved.Agent,
+				SummaryModelID:      saved.modelID(),
+				WebSearchEnabled:    saved.Agent.Config.WebSearchEnabled,
+				AssistantAccess:     saved.Access,
+				SharedAgentReadOnly: sharedAgent,
 			},
 			bus,
 		)

@@ -125,6 +125,7 @@ func collaborationService(
 		&collaborationUsers{active: true},
 		&collaborationMembers{active: true},
 		&collaborationTenants{},
+		nil,
 	)
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
 	ctx = context.WithValue(ctx, types.UserIDContextKey, "u")
