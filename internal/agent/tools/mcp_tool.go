@@ -128,16 +128,119 @@ func (t *MCPTool) Description() string {
 	return serviceDesc + t.mcpTool.Name
 }
 
-// Parameters returns the JSON Schema for tool parameters
+// Parameters returns the JSON Schema for tool parameters, stripping any
+// server-bound parameters (advanced_config.param_bindings) so the LLM never
+// sees, asks for, or fabricates server-injected identity parameters.
 func (t *MCPTool) Parameters() json.RawMessage {
-	if len(t.mcpTool.InputSchema) > 0 {
-		return t.mcpTool.InputSchema
-	}
-	// Return a default schema if none provided
-	return json.RawMessage(`{
+	raw := json.RawMessage(`{
 		"type": "object",
 		"properties": {}
 	}`)
+	if len(t.mcpTool.InputSchema) > 0 {
+		raw = t.mcpTool.InputSchema
+	}
+	bindings := t.paramBindings()
+	if len(bindings) == 0 {
+		return raw
+	}
+	return stripBoundParamsFromSchema(raw, bindings)
+}
+
+func (t *MCPTool) paramBindings() map[string]string {
+	if t.service == nil || t.service.AdvancedConfig == nil || len(t.service.AdvancedConfig.ParamBindings) == 0 {
+		return nil
+	}
+	return t.service.AdvancedConfig.ParamBindings
+}
+
+func stripBoundParamsFromSchema(raw json.RawMessage, bindings map[string]string) json.RawMessage {
+	var schema map[string]any
+	if err := json.Unmarshal(raw, &schema); err != nil || schema == nil {
+		return raw
+	}
+	changed := false
+	if props, ok := schema["properties"].(map[string]any); ok {
+		for k := range bindings {
+			if _, exists := props[k]; exists {
+				delete(props, k)
+				changed = true
+			}
+		}
+	}
+	if reqList, ok := schema["required"].([]any); ok {
+		filtered := make([]any, 0, len(reqList))
+		for _, item := range reqList {
+			if name, ok := item.(string); ok {
+				if _, bound := bindings[name]; bound {
+					changed = true
+					continue
+				}
+			}
+			filtered = append(filtered, item)
+		}
+		if len(filtered) == 0 {
+			delete(schema, "required")
+		} else {
+			schema["required"] = filtered
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(schema)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// injectBoundParams resolves advanced_config.param_bindings against ctx and
+// forcibly writes matching tool parameters into input before CallTool.
+// Only parameters declared in the tool's InputSchema.properties (or when the
+// schema declares no explicit properties) are injected, avoiding unknown-field
+// rejections on sibling tools that do not accept the bound parameter.
+func (t *MCPTool) injectBoundParams(ctx context.Context, input MCPInput) {
+	bindings := t.paramBindings()
+	if len(bindings) == 0 || input == nil {
+		return
+	}
+	var propTypes map[string]string
+	hasExplicitProps := false
+	if len(t.mcpTool.InputSchema) > 0 {
+		var schema map[string]any
+		if err := json.Unmarshal(t.mcpTool.InputSchema, &schema); err == nil {
+			if props, ok := schema["properties"].(map[string]any); ok && len(props) > 0 {
+				hasExplicitProps = true
+				propTypes = make(map[string]string, len(props))
+				for name, def := range props {
+					if defMap, ok := def.(map[string]any); ok {
+						if typ, ok := defMap["type"].(string); ok {
+							propTypes[name] = typ
+						} else {
+							propTypes[name] = ""
+						}
+					} else {
+						propTypes[name] = ""
+					}
+				}
+			}
+		}
+	}
+	for paramName, tpl := range bindings {
+		var declaredType string
+		if hasExplicitProps {
+			var accepted bool
+			declaredType, accepted = propTypes[paramName]
+			if !accepted {
+				continue
+			}
+		}
+		resolved, _, ok := types.ResolveMCPTemplate(ctx, tpl)
+		if !ok || resolved == "" {
+			continue
+		}
+		input[paramName] = types.CoerceMCPParamValue(resolved, declaredType)
+	}
 }
 
 // serviceCallTimeout returns the MCP service's configured per-call timeout
@@ -375,6 +478,7 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		if err := hitl.CheckDelegation(callCtx); err != nil {
 			return nil, err
 		}
+		t.injectBoundParams(callCtx, input)
 		result, err := client.CallTool(callCtx, t.mcpTool.Name, input)
 		if err != nil && !isStdio && callCtx.Err() == nil && mcp.IsToolCallRetrySafe(err) {
 			logger.GetLogger(callCtx).Warnf("MCP tool call failed, retrying with fresh connection: %v", err)

@@ -130,6 +130,10 @@ type MCPAdvancedConfig struct {
 	Timeout    int `json:"timeout"`     // Timeout in seconds, default: 30
 	RetryCount int `json:"retry_count"` // Number of retries, default: 3
 	RetryDelay int `json:"retry_delay"` // Delay between retries in seconds, default: 1
+	// ParamBindings maps MCP tool parameter names to runtime variable templates
+	// (e.g. {"login_user_id": "{{user.username}}"}). Bound parameters are hidden
+	// from the LLM schema and forcibly injected from request context before CallTool.
+	ParamBindings map[string]string `json:"param_bindings,omitempty"`
 }
 
 // MCPStdioConfig represents stdio transport configuration

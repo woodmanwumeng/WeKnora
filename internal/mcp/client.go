@@ -219,12 +219,37 @@ func NewMCPClient(config *ClientConfig) (MCPClient, error) {
 	clientCfg.Timeout = timeout
 	httpClient := secutils.NewSSRFSafeHTTPClient(clientCfg)
 
-	// Build headers
-	headers := make(map[string]string)
+	// Build headers and split runtime-templated headers ({{...}}) from static ones.
+	// Templated headers are resolved per-request via RoundTripper from req.Context()
+	// so shared MCP connections never leak user identity across concurrent callers.
+	allHeaders := make(map[string]string)
 	for key, value := range config.Service.Headers {
-		headers[key] = value
+		allHeaders[key] = value
 	}
-	applyAuthHeaders(headers, config.Service.AuthConfig)
+	applyAuthHeaders(allHeaders, config.Service.AuthConfig)
+
+	headers := make(map[string]string, len(allHeaders))
+	var templateHeaders map[string]string
+	for key, value := range allHeaders {
+		if types.ContainsMCPTemplate(value) {
+			if templateHeaders == nil {
+				templateHeaders = make(map[string]string)
+			}
+			templateHeaders[key] = value
+		} else {
+			headers[key] = value
+		}
+	}
+	if len(templateHeaders) > 0 {
+		base := httpClient.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		httpClient.Transport = &templateHeaderRoundTripper{
+			base:      base,
+			templates: templateHeaders,
+		}
+	}
 
 	// Build OAuth config when this service uses the OAuth strategy. The
 	// client_id comes from the dynamically-registered client persisted at
@@ -325,6 +350,22 @@ func serviceTimeout(service *types.MCPService) time.Duration {
 // legacy handshakes even with a 1s service timeout.
 func discoverProbeTimeout(service *types.MCPService) time.Duration {
 	return min(serviceTimeout(service)/4, 2500*time.Millisecond)
+}
+
+type templateHeaderRoundTripper struct {
+	base      http.RoundTripper
+	templates map[string]string
+}
+
+func (rt *templateHeaderRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	ctx := req.Context()
+	for name, tpl := range rt.templates {
+		if resolved, _, ok := types.ResolveMCPTemplate(ctx, tpl); ok && resolved != "" {
+			clone.Header.Set(name, resolved)
+		}
+	}
+	return rt.base.RoundTrip(clone)
 }
 
 // buildOAuthConfig returns the OAuth configuration for an OAuth-enabled MCP

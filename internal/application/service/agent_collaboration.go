@@ -196,8 +196,9 @@ type delegatedConfig struct {
 	Mode      types.RunMode `json:"mode,omitempty"`
 	// AssistantParent records that the delegating run was the WeKnora
 	// assistant, whose level stays under the workspace's assistant ceiling.
-	AssistantParent bool                  `json:"assistant_parent,omitempty"`
-	Inherited       *inheritedAgentConfig `json:"inherited,omitempty"`
+	AssistantParent   bool                  `json:"assistant_parent,omitempty"`
+	Inherited         *inheritedAgentConfig `json:"inherited,omitempty"`
+	MCPForwardHeaders map[string]string     `json:"mcp_forward_headers,omitempty"`
 }
 
 func (d *delegatedConfig) captureExecution(ctx context.Context) {
@@ -208,6 +209,13 @@ func (d *delegatedConfig) captureExecution(ctx context.Context) {
 	}
 	if d.ActingVia != "" {
 		d.Mode = types.RunModeDeferred
+	}
+	if headers := types.MCPForwardHeadersFromContext(ctx); len(headers) > 0 {
+		copied := make(map[string]string, len(headers))
+		for k, v := range headers {
+			copied[k] = v
+		}
+		d.MCPForwardHeaders = copied
 	}
 }
 
@@ -424,6 +432,7 @@ func (s *AgentCollaboration) workerContext(ctx context.Context, scope collaborat
 		return nil, errors.New("delegating workspace is unavailable")
 	}
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, scope.TenantID)
+	ctx = context.WithValue(ctx, types.UserContextKey, user)
 	ctx = context.WithValue(ctx, types.UserIDContextKey, scope.UserID)
 	ctx = context.WithValue(ctx, types.TenantRoleContextKey, membership.Role)
 	ctx = context.WithValue(ctx, types.TenantInfoContextKey, tenant)
@@ -451,6 +460,9 @@ func (s *AgentCollaboration) run(ctx context.Context, w collaboration.Work) (col
 	var saved delegatedConfig
 	if err = json.Unmarshal([]byte(w.Member.ConfigJSON), &saved); err != nil {
 		return result, err
+	}
+	if len(saved.MCPForwardHeaders) > 0 {
+		ctx = types.WithMCPForwardHeaders(ctx, saved.MCPForwardHeaders)
 	}
 	ctx = types.WithPrincipal(ctx, types.Principal{
 		Type: types.PrincipalWebUser, ID: w.Scope.UserID, ActingVia: saved.ActingVia,

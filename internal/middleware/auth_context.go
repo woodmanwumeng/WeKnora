@@ -88,5 +88,8 @@ func applyAuthSession(c *gin.Context, s authSession) {
 		userID = s.User.ID
 	}
 	ctx = types.WithCaller(ctx, types.Caller{TenantID: s.TenantID, UserID: userID, Role: s.Role})
+	if forwardHeaders := types.ExtractSynlinkForwardHeaders(c.Request.Header); len(forwardHeaders) > 0 {
+		ctx = types.WithMCPForwardHeaders(ctx, forwardHeaders)
+	}
 	c.Request = c.Request.WithContext(ctx)
 }
