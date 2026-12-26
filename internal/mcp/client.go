@@ -162,9 +162,7 @@ func applyAuthHeaders(headers map[string]string, ac *types.MCPAuthConfig) {
 			headers["Authorization"] = "Bearer " + ac.Token
 		}
 	}
-	for key, value := range ac.CustomHeaders {
-		headers[key] = value
-	}
+	types.ApplyMCPHeaderLayer(headers, ac.CustomHeaders)
 }
 
 // OAuthRequiredError signals that the target MCP server requires OAuth
@@ -223,9 +221,10 @@ func NewMCPClient(config *ClientConfig) (MCPClient, error) {
 	// Templated headers are resolved per-request via RoundTripper from req.Context()
 	// so shared MCP connections never leak user identity across concurrent callers.
 	allHeaders := make(map[string]string)
-	for key, value := range config.Service.Headers {
-		allHeaders[key] = value
+	if config.Service.URL != nil && *config.Service.URL != "" {
+		types.ApplyMCPHeaderLayer(allHeaders, types.GlobalMCPHeadersForURL(*config.Service.URL))
 	}
+	types.ApplyMCPHeaderLayer(allHeaders, config.Service.Headers)
 	applyAuthHeaders(allHeaders, config.Service.AuthConfig)
 
 	headers := make(map[string]string, len(allHeaders))

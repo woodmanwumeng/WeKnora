@@ -2,7 +2,10 @@ package types
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,6 +17,19 @@ const (
 	MCPForwardHeaderPrefix = "X-Synlink-"
 	maxMCPForwardHeaders   = 16
 	maxMCPForwardHeaderLen = 1024
+
+	// EnvMCPGlobalHeaders configures global default HTTP headers (JSON map)
+	// injected into HTTP/SSE MCP services. Private service headers override
+	// global entries; setting a key to "" in a service explicitly suppresses it.
+	EnvMCPGlobalHeaders = "WEKNORA_MCP_GLOBAL_HEADERS"
+	// EnvMCPGlobalParamBindings configures global default MCP tool parameter
+	// bindings (JSON map). Private service param_bindings override global
+	// entries; setting a key to "" in a service explicitly suppresses it.
+	EnvMCPGlobalParamBindings = "WEKNORA_MCP_GLOBAL_PARAM_BINDINGS"
+	// EnvMCPGlobalAllowedHosts optionally restricts global headers & param
+	// bindings to MCP service URLs whose host matches the comma-separated list
+	// (supports exact hosts, *.suffix, prefix.*, or *). Empty allows all hosts.
+	EnvMCPGlobalAllowedHosts = "WEKNORA_MCP_GLOBAL_ALLOWED_HOSTS"
 )
 
 type mcpForwardHeadersKey struct{}
@@ -213,4 +229,132 @@ func CoerceMCPParamValue(raw string, schemaType string) any {
 		}
 	}
 	return raw
+}
+
+func parseEnvJSONStringMap(envKey string) map[string]string {
+	raw := strings.TrimSpace(os.Getenv(envKey))
+	if raw == "" {
+		return nil
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || len(parsed) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(parsed))
+	for k, v := range parsed {
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		if key == "" || val == "" {
+			continue
+		}
+		out[key] = val
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// IsMCPGlobalAllowedForURL checks whether global MCP headers / param bindings
+// may be applied to the target MCP service URL according to
+// WEKNORA_MCP_GLOBAL_ALLOWED_HOSTS. An empty allowlist permits all hosts.
+func IsMCPGlobalAllowedForURL(serviceURL string) bool {
+	raw := strings.TrimSpace(os.Getenv(EnvMCPGlobalAllowedHosts))
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(serviceURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return false
+	}
+	for _, part := range strings.Split(raw, ",") {
+		pattern := strings.ToLower(strings.TrimSpace(part))
+		if pattern == "" {
+			continue
+		}
+		if pattern == "*" || pattern == host {
+			return true
+		}
+		if strings.HasPrefix(pattern, "*.") {
+			suffix := pattern[1:] // ".corp.local"
+			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+				return true
+			}
+		} else if strings.HasSuffix(pattern, ".*") {
+			prefix := pattern[:len(pattern)-1] // "10."
+			if strings.HasPrefix(host, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// GlobalMCPHeadersForURL returns global default MCP HTTP headers if serviceURL
+// is permitted by WEKNORA_MCP_GLOBAL_ALLOWED_HOSTS.
+func GlobalMCPHeadersForURL(serviceURL string) map[string]string {
+	if !IsMCPGlobalAllowedForURL(serviceURL) {
+		return nil
+	}
+	return parseEnvJSONStringMap(EnvMCPGlobalHeaders)
+}
+
+// ApplyMCPHeaderLayer merges layer into target using case-insensitive header
+// key matching. A non-empty value overrides any existing key with the same
+// lowercased name; an empty value removes it (explicit opt-out).
+func ApplyMCPHeaderLayer(target map[string]string, layer map[string]string) {
+	if target == nil || len(layer) == 0 {
+		return
+	}
+	for k, v := range layer {
+		key := strings.TrimSpace(k)
+		if key == "" {
+			continue
+		}
+		lower := strings.ToLower(key)
+		for existing := range target {
+			if strings.ToLower(existing) == lower {
+				delete(target, existing)
+			}
+		}
+		if strings.TrimSpace(v) != "" {
+			target[key] = v
+		}
+	}
+}
+
+// MergeMCPParamBindings merges WEKNORA_MCP_GLOBAL_PARAM_BINDINGS (when allowed
+// for serviceURL) with a service's private param_bindings. Private values
+// override global ones, and setting a key to "" explicitly suppresses it.
+func MergeMCPParamBindings(serviceURL string, local map[string]string) map[string]string {
+	var global map[string]string
+	if IsMCPGlobalAllowedForURL(serviceURL) {
+		global = parseEnvJSONStringMap(EnvMCPGlobalParamBindings)
+	}
+	if len(global) == 0 && len(local) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(global)+len(local))
+	for k, v := range global {
+		out[k] = v
+	}
+	for k, v := range local {
+		key := strings.TrimSpace(k)
+		if key == "" {
+			continue
+		}
+		if strings.TrimSpace(v) == "" {
+			delete(out, key)
+		} else {
+			out[key] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

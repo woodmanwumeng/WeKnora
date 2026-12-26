@@ -78,3 +78,56 @@ func TestCoerceMCPParamValue(t *testing.T) {
 		t.Fatalf("invalid integer should fall back to string: %#v", v)
 	}
 }
+
+func TestGlobalMCPHeadersAndOverride(t *testing.T) {
+	t.Setenv(EnvMCPGlobalHeaders, `{"X-Login-Id":"{{user.username}}","X-Tenant-Id":"{{tenant.id}}","X-Request-Id":"{{request.id}}"}`)
+	t.Setenv(EnvMCPGlobalAllowedHosts, "*.svc,host.docker.internal,10.*")
+
+	if got := GlobalMCPHeadersForURL("https://public.external.com/mcp"); len(got) != 0 {
+		t.Fatalf("expected external host to be blocked by allowlist, got %v", got)
+	}
+
+	merged := make(map[string]string)
+	ApplyMCPHeaderLayer(merged, GlobalMCPHeadersForURL("http://erp.synlink.svc:8088/mcp"))
+	ApplyMCPHeaderLayer(merged, map[string]string{
+		"x-login-id":   "{{user.boxim_id}}", // case-insensitive override
+		"X-Request-Id": "",                  // explicit opt-out
+		"X-Custom":     "erp-v1",
+	})
+
+	if merged["x-login-id"] != "{{user.boxim_id}}" {
+		t.Fatalf("expected private override for x-login-id, got %v", merged)
+	}
+	if _, exists := merged["X-Login-Id"]; exists {
+		t.Fatalf("old cased X-Login-Id should be replaced, got %v", merged)
+	}
+	if _, exists := merged["X-Request-Id"]; exists {
+		t.Fatalf("X-Request-Id should be suppressed by empty private value, got %v", merged)
+	}
+	if merged["X-Tenant-Id"] != "{{tenant.id}}" || merged["X-Custom"] != "erp-v1" {
+		t.Fatalf("unexpected merged headers: %v", merged)
+	}
+}
+
+func TestMergeMCPParamBindings(t *testing.T) {
+	t.Setenv(EnvMCPGlobalParamBindings, `{"login_user_id":"{{user.username}}","tenant_id":"{{tenant.id}}"}`)
+	t.Setenv(EnvMCPGlobalAllowedHosts, "*.corp.local")
+
+	// External host: global bindings skipped, private bindings still apply
+	ext := MergeMCPParamBindings("https://api.openai.com/mcp", map[string]string{"trace_id": "{{request.id}}"})
+	if len(ext) != 1 || ext["trace_id"] != "{{request.id}}" {
+		t.Fatalf("unexpected external merged bindings: %v", ext)
+	}
+
+	// Internal host: global + private override + opt-out
+	internal := MergeMCPParamBindings("http://oa.corp.local/mcp", map[string]string{
+		"tenant_id": "",
+		"caller_ip": "{{header.X-Synlink-Client-Ip}}",
+	})
+	if internal["login_user_id"] != "{{user.username}}" || internal["caller_ip"] != "{{header.X-Synlink-Client-Ip}}" {
+		t.Fatalf("unexpected internal merged bindings: %v", internal)
+	}
+	if _, exists := internal["tenant_id"]; exists {
+		t.Fatalf("tenant_id should be suppressed by empty private binding, got %v", internal)
+	}
+}

@@ -147,10 +147,18 @@ func (t *MCPTool) Parameters() json.RawMessage {
 }
 
 func (t *MCPTool) paramBindings() map[string]string {
-	if t.service == nil || t.service.AdvancedConfig == nil || len(t.service.AdvancedConfig.ParamBindings) == 0 {
+	if t.service == nil {
 		return nil
 	}
-	return t.service.AdvancedConfig.ParamBindings
+	var serviceURL string
+	if t.service.URL != nil {
+		serviceURL = *t.service.URL
+	}
+	var local map[string]string
+	if t.service.AdvancedConfig != nil {
+		local = t.service.AdvancedConfig.ParamBindings
+	}
+	return types.MergeMCPParamBindings(serviceURL, local)
 }
 
 func stripBoundParamsFromSchema(raw json.RawMessage, bindings map[string]string) json.RawMessage {
