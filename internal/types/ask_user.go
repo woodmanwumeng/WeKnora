@@ -13,9 +13,9 @@ import (
 // is bounded to keep the card readable and the stored row small.
 const (
 	AskUserMaxQuestionLen = 2000
-	AskUserMaxOptions     = 10
+	AskUserMaxOptions     = 50
 	AskUserMaxOptionLen   = 200
-	AskUserMaxFields      = 8
+	AskUserMaxFields      = 20
 	AskUserMaxNameLen     = 64
 	AskUserMaxTextLen     = 4000
 )

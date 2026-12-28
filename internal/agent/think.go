@@ -55,8 +55,9 @@ func (e *AgentEngine) streamLLMToEventBus(
 
 	// Seeded before the request goes out so the watchdog also bounds
 	// time-to-first-token, not just the gaps between chunks.
+	llmStart := time.Now()
 	var lastChunkAt atomic.Int64
-	lastChunkAt.Store(time.Now().UnixNano())
+	lastChunkAt.Store(llmStart.UnixNano())
 
 	// Model-context encoding owns codec ordering and temporary-handle lifecycle.
 	messages = e.modelContext.EncodeMessages(messages)
@@ -249,6 +250,32 @@ streamLoop:
 		"stream_duration=%dms, type_distribution=%v",
 		chunkCount, len(result.Content), len(result.ToolCalls),
 		streamDuration.Milliseconds(), responseTypeCounts)
+
+	totalMs := time.Since(llmStart).Milliseconds()
+	ttftMs := int64(-1)
+	if !firstChunkTime.IsZero() {
+		ttftMs = firstChunkTime.Sub(llmStart).Milliseconds()
+	}
+	streamMs := streamDuration.Milliseconds()
+	promptTok, compTok := 0, 0
+	if result.Usage != nil {
+		promptTok = result.Usage.PromptTokens
+		compTok = result.Usage.CompletionTokens
+	}
+	tokPerSec := 0.0
+	if compTok > 0 && streamMs > 0 {
+		tokPerSec = float64(compTok) * 1000.0 / float64(streamMs)
+	}
+	modelName := ""
+	if e.chatModel != nil {
+		modelName = e.chatModel.GetModelName()
+	}
+	isChild := e.collaboration != nil && e.collaboration.Child != nil
+	logger.Infof(ctx,
+		"[PERF][LLM] model=%s is_child=%v ttft_ms=%d stream_ms=%d total_ms=%d "+
+			"prompt_tokens=%d completion_tokens=%d tok_per_sec=%.1f thinking_len=%d answer_len=%d tool_calls=%d finish=%s",
+		modelName, isChild, ttftMs, streamMs, totalMs,
+		promptTok, compTok, tokPerSec, len(result.ReasoningContent), len(result.Content), len(result.ToolCalls), result.FinishReason)
 
 	// A stream that ended on an error never delivered a finish reason, so
 	// everything collected is a partial response — a cut-off preamble, a

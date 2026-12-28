@@ -677,6 +677,14 @@ func (e *AgentEngine) runToolCallAnswered(
 		logger.Infof(ctx, "%s Completed in %dms: success=%v, output=%d chars",
 			toolTag, duration, success, outputLen)
 	}
+	perfSuccess := err == nil && result != nil && result.Success
+	perfOutputChars := 0
+	if result != nil {
+		perfOutputChars = len(result.Output)
+	}
+	perfIsChild := e.collaboration != nil && e.collaboration.Child != nil
+	logger.Infof(ctx, "[PERF][Tool] name=%s is_child=%v duration_ms=%d success=%v output_chars=%d",
+		tc.Function.Name, perfIsChild, duration, perfSuccess, perfOutputChars)
 
 	finishToolSpan(toolSpan, toolCall, err, duration)
 

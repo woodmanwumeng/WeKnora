@@ -329,6 +329,29 @@ func (e *AgentEngine) emitCompletionEvent(
 	})
 
 	logger.Infof(ctx, "Agent execution completed in %d rounds", state.CurrentRound)
+
+	var toolSumMs int64
+	toolCount := 0
+	for _, st := range steps {
+		for _, tc := range st.ToolCalls {
+			toolSumMs += tc.Duration
+			toolCount++
+		}
+	}
+	isChild := e.collaboration != nil && e.collaboration.Child != nil
+	modelName := ""
+	if e.chatModel != nil {
+		modelName = e.chatModel.GetModelName()
+	}
+	promptTok, compTok := 0, 0
+	if usage := turnUsage(state); usage != nil {
+		promptTok = usage.PromptTokens
+		compTok = usage.CompletionTokens
+	}
+	logger.Infof(ctx,
+		"[PERF][AgentSummary] session=%s message=%s model=%s is_child=%v rounds=%d total_ms=%d tool_ms=%d tool_calls=%d prompt_tokens=%d completion_tokens=%d answer_len=%d suspended=%v",
+		sessionID, messageID, modelName, isChild, state.CurrentRound, data.TotalDurationMs,
+		toolSumMs, toolCount, promptTok, compTok, len(state.FinalAnswer), state.Suspended != nil)
 }
 
 // turnUsage returns the turn's aggregated LLM usage, or nil when no round
