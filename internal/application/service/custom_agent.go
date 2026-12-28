@@ -520,6 +520,9 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 	}
 	newAgent.Config.Delegation = nil
 	newAgent.Config.Protected = false
+	// Copy bypasses the create/update handler. Drop retired tools without
+	// expanding an unset list to defaults or changing the source agent.
+	newAgent.Config.AllowedTools = tools.NormalizeAllowedTools(sourceAgent.Config.AllowedTools)
 	// The clone is owned by whoever ran the copy, not the original
 	// creator — same reasoning as CopyKnowledgeBase. Skip synthetic
 	// API-key users.
