@@ -28,7 +28,7 @@ func TestRuntimeNoticePreservesWireCachePrefix(t *testing.T) {
 		{
 			"completions",
 			"messages",
-			"system",
+			"user",
 			openaicompletions.New(openaicompletions.Config{
 				Endpoint: endpoint,
 				Settings: api.DefaultOpenAICompletions(),

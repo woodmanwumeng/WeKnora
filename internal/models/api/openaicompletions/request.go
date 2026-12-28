@@ -86,11 +86,20 @@ func (c *Client) convertMessages(messages []api.Message) []wireMessage {
 		instructionRole = "developer"
 	}
 	out := make([]wireMessage, 0, len(messages))
-	for _, msg := range messages {
+	for i, msg := range messages {
 		msg = api.NeutralizeMessageSpecialTokens(msg)
 		wm := wireMessage{Role: msg.Role}
 		if msg.Role == "system" {
-			wm.Role = instructionRole
+			if instructionRole == "system" && i > 0 {
+				// Strict OpenAI-compatible engines (vLLM / SGLang / Jinja chat
+				// templates) reject any "system" role after index 0 with
+				// "System message must be at the beginning.". Downgrading
+				// non-leading system notices to "user" preserves the prompt
+				// cache prefix while remaining protocol-compliant.
+				wm.Role = "user"
+			} else {
+				wm.Role = instructionRole
+			}
 		}
 
 		switch {
@@ -203,9 +212,13 @@ func (c *Client) buildBody(messages []api.Message, opts *api.Options, stream boo
 	s := c.cfg.Settings
 	wireMessages := c.convertMessages(messages)
 	if opts != nil && opts.RuntimeNotice != "" {
+		noticeRole := "user"
+		if c.cfg.Reasoning && s.SupportsDeveloperRole {
+			noticeRole = "developer"
+		}
 		wireMessages = append(
 			wireMessages,
-			c.convertMessages([]api.Message{{Role: "system", Content: opts.RuntimeNotice}})...,
+			c.convertMessages([]api.Message{{Role: noticeRole, Content: opts.RuntimeNotice}})...,
 		)
 	}
 	body := map[string]any{
