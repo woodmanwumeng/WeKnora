@@ -43,19 +43,37 @@ func (r *Runtime) AcquireParent(ctx context.Context, requested Scope) (*Binding,
 		}
 	}
 	owner := uuid.NewString()
-	err = r.Store.Change(ctx, requested, func(g *Group) error {
-		if g.Status != "active" {
-			return ErrClosed
+	acquire := func(scope Scope) error {
+		return r.Store.Change(ctx, scope, func(g *Group) error {
+			if g.Status != "active" {
+				return ErrClosed
+			}
+			if g.ParentOwner != "" && time.Now().Before(g.ParentLease) {
+				return errors.New("the parent task is already running")
+			}
+			g.ParentWait = nil
+			g.ParentMessageID = messageID
+			g.ParentOwner = owner
+			g.ParentLease = time.Now().Add(r.Lease)
+			return nil
+		})
+	}
+	err = acquire(requested)
+	if err != nil && recovered && errors.Is(err, ErrClosed) {
+		// The previously active group finished right between the lookup and
+		// acquire CAS. Start a fresh group for the new message instead of
+		// failing the user's turn with "collaboration is closed".
+		requested.ID = messageID
+		recovered = false
+		members, prevErr := r.previousChildren(ctx, &requested)
+		if prevErr != nil {
+			return nil, prevErr
 		}
-		if g.ParentOwner != "" && time.Now().Before(g.ParentLease) {
-			return errors.New("the parent task is already running")
+		if ensureErr := r.Store.ensure(ctx, requested, members); ensureErr != nil {
+			return nil, ensureErr
 		}
-		g.ParentWait = nil
-		g.ParentMessageID = messageID
-		g.ParentOwner = owner
-		g.ParentLease = time.Now().Add(r.Lease)
-		return nil
-	})
+		err = acquire(requested)
+	}
 	if err != nil {
 		return nil, err
 	}
