@@ -191,6 +191,11 @@ type AgentConfig struct {
 	// never read from an agent record, so a tenant cannot opt a custom agent
 	// into it. Runtime only.
 	OperationsAgentID string `json:"-"`
+	// AutomationOpsEnabled grants a regular workspace agent the scoped
+	// automation.* operation tools so users can create and manage their own
+	// scheduled reminders/tasks in natural language without granting full
+	// workspace management privileges. Runtime only.
+	AutomationOpsEnabled bool `json:"-"`
 	// Delegation is the running coordinator's delegation policy, copied from
 	// its agent record; nil means no SynLink restriction. Runtime only.
 	Delegation *AgentDelegationConfig `json:"-"`

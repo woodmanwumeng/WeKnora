@@ -30,6 +30,10 @@ func RegisterFederationSpaceRoutes(r *gin.RouterGroup, h *handler.FederationSpac
 	admin.GET("/handle-check", h.CheckHandle)
 	admin.DELETE("/:id", h.DeleteSpace)
 
+	adminAuto := r.Group("/federation/admin/automations", g.SystemAdmin())
+	adminAuto.GET("", h.ListAutomations)
+	adminAuto.POST("/:id/pause", h.PauseAutomation)
+
 	space := r.Group("/tenants/:id", g.PathTenantMatch())
 	space.GET("/bot-profile", g.Viewer(), h.GetBotProfile)
 	space.PUT("/bot-profile", g.AdminOrSystemAdmin(), h.UpdateBotProfile)

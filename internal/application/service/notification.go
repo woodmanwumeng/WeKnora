@@ -19,13 +19,21 @@ const notificationRetention = 30 * 24 * time.Hour
 
 // NotificationService keeps in-app notifications.
 type NotificationService struct {
-	db  *gorm.DB
-	now func() time.Time
+	db       *gorm.DB
+	now      func() time.Time
+	onNotify func(ctx context.Context, n *types.Notification)
 }
 
 // NewNotificationService builds the service.
 func NewNotificationService(db *gorm.DB) *NotificationService {
 	return &NotificationService{db: db, now: func() time.Time { return time.Now().UTC() }}
+}
+
+// SetOnNotify registers an optional hook invoked after a notification is persisted.
+func (s *NotificationService) SetOnNotify(fn func(ctx context.Context, n *types.Notification)) {
+	if s != nil {
+		s.onNotify = fn
+	}
 }
 
 // Notify records n. A failure is logged, not returned: a notification never
@@ -42,6 +50,10 @@ func (s *NotificationService) Notify(ctx context.Context, n *types.Notification)
 	}
 	if err := s.db.WithContext(context.WithoutCancel(ctx)).Create(n).Error; err != nil {
 		logger.Warnf(ctx, "Record notification %s: %v", n.Kind, err)
+		return
+	}
+	if s.onNotify != nil {
+		s.onNotify(ctx, n)
 	}
 }
 

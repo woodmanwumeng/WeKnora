@@ -433,8 +433,42 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(operations.NewHandlerDispatcher))
 	// Collaboration workers bind SessionService after the dependency graph is built.
 	must(container.Provide(service.NewAgentCollaboration))
-	must(container.Provide(service.NewNotificationService))
-	must(container.Provide(service.NewAutomationService))
+	must(container.Provide(func(db *gorm.DB, events *federation.EventPublisher) *service.NotificationService {
+		svc := service.NewNotificationService(db)
+		if events != nil {
+			svc.SetOnNotify(func(notifyCtx context.Context, n *types.Notification) {
+				if n == nil || !strings.HasPrefix(n.Kind, "automation.") {
+					return
+				}
+				events.Publish(notifyCtx, federation.TenantEvent{
+					Type:     federation.EventAutomationNotification,
+					TenantID: n.TenantID,
+					UserID:   n.UserID,
+					Kind:     n.Kind,
+					Title:    n.Title,
+					Body:     n.Body,
+					Link:     n.Link,
+					SourceID: n.SourceID,
+				})
+			})
+		}
+		return svc
+	}))
+	must(container.Provide(func(
+		db *gorm.DB,
+		agents interfaces.CustomAgentService,
+		users interfaces.UserService,
+		members interfaces.TenantMemberService,
+		tenants interfaces.TenantService,
+		messages interfaces.MessageService,
+		grants interfaces.AgentGrantRepository,
+		notices *service.NotificationService,
+		models interfaces.ModelService,
+	) *service.AutomationService {
+		svc := service.NewAutomationService(db, agents, users, members, tenants, messages, grants, notices, models)
+		svc.Configure(service.AutomationConfigFromEnv())
+		return svc
+	}))
 	must(container.Provide(service.NewAgentService))
 
 	// Session service (depends on agent service)

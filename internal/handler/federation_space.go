@@ -3,6 +3,8 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -70,6 +72,36 @@ func (h *FederationSpaceHandler) ListSpaces(c *gin.Context) {
 		return
 	}
 	respondSpaceOK(c, http.StatusOK, spaces)
+}
+
+// ListAutomations handles GET /federation/admin/automations.
+func (h *FederationSpaceHandler) ListAutomations(c *gin.Context) {
+	var filter federation.AdminAutomationFilter
+	if rawTenant := strings.TrimSpace(c.Query("tenant_id")); rawTenant != "" {
+		if tid, err := strconv.ParseUint(rawTenant, 10, 64); err == nil {
+			filter.TenantID = tid
+		}
+	}
+	if rawEnabled := strings.TrimSpace(strings.ToLower(c.Query("enabled"))); rawEnabled == "true" || rawEnabled == "false" {
+		v := rawEnabled == "true"
+		filter.Enabled = &v
+	}
+	filter.Keyword = c.Query("keyword")
+	items, err := h.spaces.ListAdminAutomations(c.Request.Context(), filter)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	respondSpaceOK(c, http.StatusOK, items)
+}
+
+// PauseAutomation handles POST /federation/admin/automations/:id/pause.
+func (h *FederationSpaceHandler) PauseAutomation(c *gin.Context) {
+	if err := h.spaces.PauseAdminAutomation(c.Request.Context(), c.Param("id")); err != nil {
+		h.fail(c, err)
+		return
+	}
+	respondSpaceOK(c, http.StatusOK, gin.H{"paused": true})
 }
 
 // CreateSpace handles POST /federation/admin/spaces.

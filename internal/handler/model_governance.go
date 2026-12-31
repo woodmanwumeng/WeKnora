@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -153,6 +155,21 @@ func (h *ModelGovernanceHandler) Platform(c *gin.Context) {
 	ctx := c.Request.Context()
 	if _, key := types.TenantAPIKeyScopeFromContext(ctx); key || !types.IsSystemAdminFromContext(ctx) {
 		_ = c.Error(apperrors.NewForbiddenError("system administrator required"))
+		return
+	}
+	if rawTenant := strings.TrimSpace(c.Query("tenant_id")); rawTenant != "" {
+		tid, err := strconv.ParseUint(rawTenant, 10, 64)
+		if err != nil || tid == 0 {
+			_ = c.Error(apperrors.NewBadRequestError("invalid tenant_id"))
+			return
+		}
+		var f modelgov.Filter
+		if c.ShouldBindQuery(&f) != nil {
+			_ = c.Error(apperrors.NewBadRequestError("invalid filter"))
+			return
+		}
+		report, err := h.service.Usage(ctx, tid, f)
+		governanceResult(c, report, err)
 		return
 	}
 	report, err := h.service.Platform(ctx, modelgov.Filter{From: c.Query("from"), Until: c.Query("until")})

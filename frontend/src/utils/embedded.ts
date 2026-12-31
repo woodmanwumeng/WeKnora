@@ -7,7 +7,7 @@ const WINDOW_NAME_PREFIX = 'weknora-embed:'
 const ENTRY_PATTERN = /^\/embedded\/(\d{1,19})(?:\/([A-Za-z0-9_\-/]*))?$/
 
 /** Pages an embedded frame may show, relative to /platform/. */
-export const EMBEDDED_PAGES = ['knowledge-bases', 'agents', 'toolbox', 'settings'] as const
+export const EMBEDDED_PAGES = ['knowledge-bases', 'agents', 'toolbox', 'automations', 'settings'] as const
 
 /** Message an embedding page sends to switch the theme without persisting it. */
 export const EMBED_THEME_MESSAGE = 'synlink:theme'

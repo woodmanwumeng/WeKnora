@@ -18,12 +18,13 @@ const (
 	TenantEventStream    = "wk:tenant:event"
 	tenantEventStreamLen = 100000
 
-	EventMemberAdded        = "member_added"
-	EventMemberRoleChanged  = "member_role_changed"
-	EventMemberRemoved      = "member_removed"
-	EventBotProfileChanged  = "bot_profile_changed"
-	EventTenantDeleted      = "tenant_deleted"
-	tenantEventPayloadField = "payload"
+	EventMemberAdded            = "member_added"
+	EventMemberRoleChanged      = "member_role_changed"
+	EventMemberRemoved          = "member_removed"
+	EventBotProfileChanged      = "bot_profile_changed"
+	EventTenantDeleted          = "tenant_deleted"
+	EventAutomationNotification = "automation_notification"
+	tenantEventPayloadField     = "payload"
 )
 
 // TenantEvent is one entry of TenantEventStream. UserID names the member a
@@ -35,6 +36,11 @@ type TenantEvent struct {
 	UserID   string    `json:"user_id,omitempty"`
 	UserIDs  []string  `json:"user_ids,omitempty"`
 	Role     string    `json:"role,omitempty"`
+	Kind     string    `json:"kind,omitempty"`
+	Title    string    `json:"title,omitempty"`
+	Body     string    `json:"body,omitempty"`
+	Link     string    `json:"link,omitempty"`
+	SourceID string    `json:"source_id,omitempty"`
 	At       time.Time `json:"at"`
 }
 

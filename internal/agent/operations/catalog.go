@@ -245,6 +245,27 @@ func (c *Catalog) Withheld(a Access, op Operation) (Withholding, bool) {
 	return Withholding{}, false
 }
 
+// FilterDomains returns a new catalog containing only operations whose Domain()
+// is in domains.
+func (c *Catalog) FilterDomains(domains ...string) *Catalog {
+	if c == nil {
+		return nil
+	}
+	allowed := make(map[string]bool, len(domains))
+	for _, d := range domains {
+		allowed[d] = true
+	}
+	out := &Catalog{byID: map[string]int{}}
+	for _, op := range c.ops {
+		if !allowed[op.Domain()] {
+			continue
+		}
+		out.byID[op.ID] = len(out.ops)
+		out.ops = append(out.ops, op)
+	}
+	return out
+}
+
 // For returns the operations a allows; see Withheld.
 func (c *Catalog) For(a Access) *Catalog {
 	if c == nil {

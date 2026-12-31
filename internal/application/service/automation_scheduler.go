@@ -27,6 +27,10 @@ func (s *AutomationService) Start(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if s.cfg.Disabled {
+		logger.Infof(ctx, "[Automation] scheduler disabled by AUTOMATION_ENABLED=false")
+		return
+	}
 	s.mu.Lock()
 	if s.schedCancel != nil || s.draining {
 		s.mu.Unlock()

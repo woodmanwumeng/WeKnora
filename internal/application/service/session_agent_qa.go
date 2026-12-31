@@ -672,6 +672,8 @@ func (s *sessionService) buildAgentConfig(
 			if cfg := tenantInfo.AssistantConfig; cfg != nil {
 				agentConfig.AssistantName = strings.TrimSpace(cfg.DisplayName)
 			}
+		} else if !AutomationConfigFromEnv().Disabled {
+			agentConfig.AutomationOpsEnabled = true
 		}
 		if agentConfig.AssistantAccess == types.AssistantAccessReadOnly {
 			// Wiki tools write outside the catalog; read-only covers them too.

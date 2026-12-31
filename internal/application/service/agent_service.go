@@ -688,7 +688,11 @@ func (s *agentService) registerOperationTools(
 	toolRegistry *tools.ToolRegistry,
 	config *types.AgentConfig,
 ) {
-	if config == nil || config.OperationsAgentID == "" || config.SharedAgentReadOnly || s.operationDispatcher == nil {
+	if config == nil || config.SharedAgentReadOnly || s.operationDispatcher == nil {
+		return
+	}
+	fullCatalog := config.OperationsAgentID != ""
+	if !fullCatalog && !config.AutomationOpsEnabled {
 		return
 	}
 	identity, ok := tools.OperationIdentityFromContext(ctx)
@@ -696,7 +700,13 @@ func (s *agentService) registerOperationTools(
 		logger.Infof(ctx, "Operation tools withheld: the run has no signed-in web user")
 		return
 	}
-	identity.Agent.AgentID = config.OperationsAgentID
+	if fullCatalog {
+		identity.Agent.AgentID = config.OperationsAgentID
+	} else if config.DelegatorAgentID != "" {
+		identity.Agent.AgentID = config.DelegatorAgentID
+	} else {
+		identity.Agent.AgentID = "workspace-agent"
+	}
 	gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
 	// The router authorizes every call anyway; checking the role up front
 	// lets the model tell the user why instead of failing at the router.
@@ -705,6 +715,22 @@ func (s *agentService) registerOperationTools(
 		SystemAdmin: types.IsSystemAdminFromContext(ctx),
 		EnforceRole: s.cfg != nil && s.cfg.Tenant.IsRBACEnforced() && !access.IsCrossTenantSuperuser(ctx, s.cfg),
 		Level:       config.AssistantAccess,
+	}
+	if !fullCatalog {
+		autoCatalog := operations.Builtin().FilterDomains("automation")
+		if autoCatalog == nil || len(autoCatalog.Domains()) == 0 {
+			return
+		}
+		toolRegistry.RegisterTool(tools.NewAutomationFindOperationsTool(autoCatalog, operationAccess))
+		runtime := tools.OperationsRuntime{
+			Catalog:    autoCatalog,
+			Dispatcher: s.operationDispatcher,
+			Gate:       gate,
+			Identity:   identity,
+			Access:     operationAccess,
+		}
+		toolRegistry.RegisterTool(tools.NewRunOperationTool(runtime))
+		return
 	}
 	catalog := operations.Builtin()
 	toolRegistry.RegisterTool(tools.NewFindOperationsTool(catalog, operationAccess))

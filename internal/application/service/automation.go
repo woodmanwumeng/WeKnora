@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +28,14 @@ type AutomationConfig struct {
 	Tick time.Duration
 	// Lease is how long a running run stays owned without a heartbeat.
 	Lease time.Duration
+	// Disabled turns off the automation scheduler and blocks creating/running automations.
+	Disabled bool
 	// MaxConcurrent is how many runs one instance executes at once.
 	MaxConcurrent int
 	// MaxPerTenant caps the automations of one workspace.
 	MaxPerTenant int64
+	// MaxPerUser caps the automations one user can own in a workspace (0 = unlimited).
+	MaxPerUser int64
 	// Retention is how many runs each automation keeps.
 	Retention int
 	// MinInterval is the shortest gap allowed between two runs.
@@ -128,9 +134,48 @@ func (s *AutomationService) nowUTC() time.Time {
 	return s.now().UTC()
 }
 
+// AutomationConfigFromEnv reads server-side governance overrides from env vars:
+//   - AUTOMATION_ENABLED (default true)
+//   - AUTOMATION_MAX_PER_USER (default 5; <=0 means unlimited)
+//   - AUTOMATION_MAX_PER_TENANT (default 100)
+//   - AUTOMATION_MAX_CONCURRENT (default 4)
+//   - AUTOMATION_MIN_INTERVAL_MINUTES (default 5)
+func AutomationConfigFromEnv() AutomationConfig {
+	cfg := AutomationConfig{MaxPerUser: 5}
+	if v := strings.TrimSpace(strings.ToLower(os.Getenv("AUTOMATION_ENABLED"))); v == "false" || v == "0" || v == "no" {
+		cfg.Disabled = true
+	}
+	if raw := strings.TrimSpace(os.Getenv("AUTOMATION_MAX_PER_USER")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			if n <= 0 {
+				cfg.MaxPerUser = 0
+			} else {
+				cfg.MaxPerUser = n
+			}
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("AUTOMATION_MAX_PER_TENANT")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			cfg.MaxPerTenant = n
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("AUTOMATION_MAX_CONCURRENT")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			cfg.MaxConcurrent = n
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("AUTOMATION_MIN_INTERVAL_MINUTES")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			cfg.MinInterval = time.Duration(n) * time.Minute
+		}
+	}
+	return cfg
+}
+
 // Configure overrides the defaults with cfg's non-zero fields.
 func (s *AutomationService) Configure(cfg AutomationConfig) {
 	d := DefaultAutomationConfig
+	d.Disabled = cfg.Disabled
 	if cfg.Tick > 0 {
 		d.Tick = cfg.Tick
 	}
@@ -142,6 +187,9 @@ func (s *AutomationService) Configure(cfg AutomationConfig) {
 	}
 	if cfg.MaxPerTenant > 0 {
 		d.MaxPerTenant = cfg.MaxPerTenant
+	}
+	if cfg.MaxPerUser > 0 {
+		d.MaxPerUser = cfg.MaxPerUser
 	}
 	if cfg.Retention > 0 {
 		d.Retention = cfg.Retention
@@ -421,9 +469,23 @@ func (s *AutomationService) validateModel(ctx context.Context, id string, tenant
 
 // Create adds an automation owned by the caller.
 func (s *AutomationService) Create(ctx context.Context, p *types.AutomationPatch) (*types.Automation, error) {
+	if s.cfg.Disabled {
+		return nil, apperrors.NewForbiddenError("自动化定时任务功能已在服务端停用")
+	}
 	tenantID, userID, err := automationOwner(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if s.cfg.MaxPerUser > 0 {
+		var userCount int64
+		if err := s.db.WithContext(ctx).Model(&types.Automation{}).
+			Where("tenant_id = ? AND owner_user_id = ?", tenantID, userID).Count(&userCount).Error; err != nil {
+			return nil, err
+		}
+		if userCount >= s.cfg.MaxPerUser {
+			return nil, apperrors.NewBadRequestError(
+				fmt.Sprintf("每位用户在当前空间最多可创建 %d 个自动化任务", s.cfg.MaxPerUser))
+		}
 	}
 	var count int64
 	if err := s.db.WithContext(ctx).Model(&types.Automation{}).
@@ -527,6 +589,9 @@ func (s *AutomationService) Pause(ctx context.Context, id string) (*types.Automa
 
 // Resume schedules it again from now, clearing a pause and its failures.
 func (s *AutomationService) Resume(ctx context.Context, id string) (*types.Automation, error) {
+	if s.cfg.Disabled {
+		return nil, apperrors.NewForbiddenError("自动化定时任务功能已在服务端停用")
+	}
 	t := true
 	return s.Update(ctx, id, &types.AutomationPatch{Enabled: &t})
 }
@@ -586,6 +651,9 @@ func (s *AutomationService) ValidateTrigger(t types.AutomationTrigger, n int) ([
 // RunNow queues a manual run. It is refused while another run is queued,
 // running or waiting.
 func (s *AutomationService) RunNow(ctx context.Context, id string) (*types.AutomationRun, error) {
+	if s.cfg.Disabled {
+		return nil, apperrors.NewForbiddenError("自动化定时任务功能已在服务端停用")
+	}
 	a, err := s.load(ctx, id)
 	if err != nil {
 		return nil, err

@@ -193,6 +193,15 @@ type FindOperationsTool struct {
 	access  operations.Access
 }
 
+const automationFindOperationsDescription = "" +
+	"Find personal scheduled automation and reminder operations you can run for the user with run_operation: " +
+	"validating triggers (automation.validate_trigger), creating scheduled tasks or reminders (automation.create), " +
+	"listing/inspecting the user's tasks (automation.list, automation.get), and updating, pausing, resuming, or " +
+	"deleting them (automation.update, automation.pause, automation.resume, automation.delete). " +
+	"Use this whenever the user asks to set up a reminder, timer, or recurring/one-shot scheduled task. " +
+	"Default timezone to Asia/Shanghai when the user does not specify one, validate the trigger first, and set " +
+	"notify_on_success=true for reminders/notifications so the user receives the IM push when the task runs. "
+
 // NewFindOperationsTool creates find_operations over the full catalog,
 // describing what access may run and why the rest is unavailable.
 func NewFindOperationsTool(catalog *operations.Catalog, access operations.Access) *FindOperationsTool {
@@ -200,6 +209,17 @@ func NewFindOperationsTool(catalog *operations.Catalog, access operations.Access
 	if domains := catalog.Domains(); len(domains) > 0 {
 		description += " Domains: " + strings.Join(domains, ", ") + "."
 	}
+	return &FindOperationsTool{
+		BaseTool: NewBaseTool(ToolFindOperations, description, json.RawMessage(findOperationsSchema)),
+		catalog:  catalog,
+		access:   access,
+	}
+}
+
+// NewAutomationFindOperationsTool creates a find_operations tool scoped to
+// personal scheduled automation / reminder operations.
+func NewAutomationFindOperationsTool(catalog *operations.Catalog, access operations.Access) *FindOperationsTool {
+	description := automationFindOperationsDescription + approvalPolicy(access.Level)
 	return &FindOperationsTool{
 		BaseTool: NewBaseTool(ToolFindOperations, description, json.RawMessage(findOperationsSchema)),
 		catalog:  catalog,
